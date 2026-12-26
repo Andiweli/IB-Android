@@ -68,6 +68,7 @@ static bool fenceOld(void* s) {
     int n = (int)(uptr)s - 1;
     return g_shown >= n + 3 || n < fenceDone;
 } /* g_shown: the picture of g_rec that was handed to the screen last */
+#include "packs.h"
 #include "prof.h"
 #include "dump.h"
 #include "state.h"
@@ -75,6 +76,9 @@ static bool fenceOld(void* s) {
 #include "buffers.h"
 #include "bench.h"
 #include "shader.h"
+static double upMs;
+static int upN;
+std::string loadTimes();
 static void initEgl() {
     if (first != EGL_NO_CONTEXT) return;
     dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -129,7 +133,7 @@ void glWindowChanged(ANativeWindow* w) {
 }
 // On iOS a context can be current in two threads at once: the main thread makes it and the game thread draws with it. Here the main thread has to let
 // go of it first, see glMainThread.
-static bool cur(id c) {
+static bool cur(id c, bool wait = true) {
     TLS* t = tl();
     t->cur = c;
     t->screen = false;
@@ -137,13 +141,13 @@ static bool cur(id c) {
     if (!c) return eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     Ctx* x = (Ctx*)st(c)->p;
     bool ok = eglGetCurrentContext() == x->c || eglMakeCurrent(dpy, x->s, x->s, x->c);
-    for (int i = 0; !ok && i < 2000 && eglGetError() == EGL_BAD_ACCESS; i++) { // the other thread is about to let go of it
+    for (int i = 0; !ok && wait && i < 2000 && eglGetError() == EGL_BAD_ACCESS; i++) { // the other thread is about to let go of it
         usleep(1000);
         ok = eglMakeCurrent(dpy, x->s, x->s, x->c);
         if (ok) LOG("drawing context free after %d ms", i + 1);
     }
     if (!ok) {
-        SAY("eglMakeCurrent failed %x (thread %ld)", eglGetError(), (long)pthread_self());
+        if (wait) SAY("eglMakeCurrent failed %x (thread %ld)", eglGetError(), (long)pthread_self());
         return false;
     }
     x->by = pthread_self();
@@ -159,11 +163,11 @@ void glMainThread(bool begin) {
     if (!t->cur) return;
     Ctx* x = (Ctx*)st(t->cur)->p;
     if (begin) {
-        if (!x->by) cur(t->cur);
+        if (!x->by) cur(t->cur, false);
     } else if (x->by && pthread_equal(x->by, pthread_self())) {
         glFlush();
+        x->by = 0; // before it is free: the other thread writes itself in as soon as it has it
         eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        x->by = 0;
     }
 }
 static id mkCtx(id o) {
@@ -316,11 +320,25 @@ static void present() {
         g_audioPeak = 0;
         last = t;
         n = 0;
+        if (worst > 300 || upN > 15) LOG("loading (%.0f ms): %s", worst, loadTimes().c_str());
         worst = 0;
         g_draws = 0;
     }
 }
 // Tegra 3: the picture is handed to the screen by the driver thread (queue.h), the game is never more than one picture ahead.
+std::string loadTimes() { // for the log: what loading cost since the last call
+    static double was[4];
+    static int num[4];
+    char b[240];
+    int o = snprintf(b, sizeof b, "; %d textures handed over in %.0f ms; shaders", upN, upMs);
+    const char* const what[] = {"compiled", "linked", "from disk", "to disk"};
+    for (int i = 0; i < 4; i++) {
+        o += snprintf(b + o, sizeof b - o, " %s %d in %.0f ms", what[i], shN[i] - num[i], shT[i] - was[i]);
+        was[i] = shT[i], num[i] = shN[i];
+    }
+    upMs = 0, upN = 0;
+    return packTimes() + texTimes() + b;
+}
 std::atomic<int> g_rec; // pictures the game is done with
 static void presentNow() {
     int n = ++g_rec;
@@ -393,6 +411,12 @@ static GLboolean unmap(GLenum t) {
     return 1;
 }
 static std::unordered_map<GLuint, int> texAlpha; // under texLock
+static void upload(GLenum t, GLint l, GLenum f, GLsizei w, GLsizei h, GLint b, GLsizei n, const void* d) {
+    double a = profMs();
+    glCompressedTexImage2D(t, l, f, w, h, b, n, d);
+    upMs += profMs() - a;
+    upN++;
+}
 static GLuint texBound(GLenum t) {
     St* s = sta();
     return s->want[s->unit][t != GL_TEXTURE_2D];
@@ -407,7 +431,7 @@ static void compressed(GLenum t, GLint l, GLenum f, GLsizei w, GLsizei h, GLint 
         size_t z;
         const void* x = texStored(d, al, z);
         texAlpha[id] = al;
-        glCompressedTexImage2D(t, l, texFormat(al), w, h, b, (GLsizei)z, x);
+        upload(t, l, texFormat(al), w, h, b, (GLsizei)z, x);
         return;
     }
     if (f >= 0x8C00 && f <= 0x8C03 && !hasPvr) {
@@ -421,7 +445,7 @@ static void compressed(GLenum t, GLint l, GLenum f, GLsizei w, GLsizei h, GLint 
             size_t z;
             const void* x = texConvert(d, n, w, h, f == 0x8C01 || f == 0x8C03, a, z);
             al[id] = a;
-            glCompressedTexImage2D(t, l, texFormat(a), w, h, b, (GLsizei)z, x);
+            upload(t, l, texFormat(a), w, h, b, (GLsizei)z, x);
             return;
         }
         static uint32_t* buf;

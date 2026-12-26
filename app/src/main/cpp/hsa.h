@@ -43,6 +43,7 @@ void* guestSymbol(const char* name);
 uptr guestEntry();
 bool reserveImage();
 std::string guestName(uptr a);
+const void* imageSection(const char* name, size_t& bytes); // null when there is none
 void* resolveSymbol(const char* name); // host address for an imported symbol
 void* alignThunk(void* fn);
 void* variadic(void* handler);
@@ -76,12 +77,27 @@ struct VA {
         p += sizeof v;
         return v;
     }
+#ifdef __aarch64__
+    static VA make(uptr*, int, char* stack) { return VA{stack}; } // iOS passes everything after the named parameters on the stack
+#else
     static VA make(uptr* fixed, int n, char* stack) { return VA{(char*)(fixed + n)}; }
+#endif
 };
 std::string gformat(const char* f, VA va);
 std::string narrow(const wchar_t* w, size_t most); // UTF-8
-void* hook(uptr at, std::initializer_list<uint16_t> was, void* to); // loader.cpp
-bool replaceFn(uptr at, uint16_t was, void* to);
+// Code of the game (loader.cpp). Its addresses are those in the file, image() makes real ones.
+#ifdef __aarch64__
+typedef uint32_t Insn;
+#define ADDR(arm, arm64) (arm64##ul)
+typedef double CGFloat;
+#else
+typedef uint16_t Insn;
+#define ADDR(arm, arm64) (arm##u)
+typedef float CGFloat;
+#endif
+static inline char* image(uptr a) { return (char*)(a + g_slide); }
+void* hook(uptr at, std::initializer_list<Insn> was, void* to);
+bool replaceFn(uptr at, Insn was, void* to);
 // ---- memory below 2 GB (lowmem.cpp)
 void lowInit();
 bool lowOn();
@@ -127,8 +143,10 @@ struct Hdr {
     int rc;
     int magic;
     HState* st;
+#ifndef __aarch64__
     int pad;
-};
+#endif
+}; // 16 bytes, the object follows
 struct GClass {
     uptr isa, superclass, cache, vtable, data;
 };
@@ -145,6 +163,7 @@ id retain(id o);
 void release(id o);
 id autorelease(id o);
 id blockCopy(id b);
+static inline void* blockFn(id b) { return ((void**)b)[sizeof(void*) == 8 ? 2 : 3]; } // the code of a block: behind isa and two 32 bit numbers
 bool isConst(id o);
 GClass* classOf(id o);
 std::string className(id o);

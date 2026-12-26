@@ -39,7 +39,12 @@ void scenePass(bool begin); // gl.cpp
 static void (*sceneWas)(void*);
 void patchCode(char* text, size_t n) {
     padHooks();
-    sceneWas = (void (*)(void*))hook(0x5e93f4, {0xb5f0, 0xaf03, 0xe92d, 0x0d00}, alignThunk(F(+[](void* o) {
+    #ifdef __aarch64__
+    std::initializer_list<Insn> code = {0x6dbb23e9, 0xa9015ff8, 0xa90257f6, 0xa9034ff4};
+#else
+    std::initializer_list<Insn> code = {0xb5f0, 0xaf03, 0xe92d, 0x0d00};
+#endif
+    sceneWas = (void (*)(void*))hook(ADDR(0x5e93f4, 0x100743e48), code, alignThunk(F(+[](void* o) {
         scenePass(true);
         sceneWas(o);
         scenePass(false);
@@ -47,7 +52,7 @@ void patchCode(char* text, size_t n) {
     if (prop("debug.ibl.trace") == "1") scriptTrace();
     // appOutputDebugString: debug.ibl.log 1 shows the texts of the engine
     if (prop("debug.ibl.log") == "1")
-        replaceFn(0x74b6ec, 0x4601, alignThunk(F(+[](const uint32_t* s) {
+        replaceFn(ADDR(0x74b6ec, 0x1008e2dcc), (Insn)ADDR(0x4601, 0xaa0003e8), alignThunk(F(+[](const uint32_t* s) {
             std::string t = narrow((const wchar_t*)s, 2000);
             while (t.size() && t.back() == '\n') t.pop_back();
             LOG("UE %s", t.c_str());
@@ -56,7 +61,7 @@ void patchCode(char* text, size_t n) {
 // a console command of the engine, on the way the game uses for its start button: the game thread takes it over with its next picture
 void execCommand(const std::string& s) {
     id t = msg(newObj("IPhoneAsyncTask"), "init");
-    msg<void>(t, "setGameThreadCallbackFn:", (void*)0x75d03d);
+    msg<void>(t, "setGameThreadCallbackFn:", (void*)image(ADDR(0x75d03d, 0x1008f8374)));
     msg<void>(t, "setUserData:", retain(str(s.c_str())));
     msg<void>(t, "FinishedTask");
 }
@@ -103,7 +108,7 @@ void consoleCommand(const std::string& s) {
             p = e;
         }
         if (v.size() < 2) return;
-        uptr a = v[0];
+        uptr a = (uptr)image(v[0]);
         for (size_t i = 1; i + 1 < v.size() && a > 0x1000; i++) a = *(uptr*)a + v[i];
         std::string o;
         char b[32];

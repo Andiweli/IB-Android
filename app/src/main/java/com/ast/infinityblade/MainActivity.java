@@ -58,7 +58,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         ready = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 21) clearBars();
-        System.loadLibrary("c++_shared");
         System.loadLibrary("ibl");
         if (!nReserve()) Log.w("IBL", "the address range of the game is not free");
         boolean tests = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;

@@ -20,21 +20,21 @@ uint32_t* findProp(Obj type, const char* name) {
     size_t n = 0;
     for (; name[n] && n < 63; n++) w[n] = name[n];
     w[n] = 0;
-    uint32_t* p = ((uint32_t * (*)(Obj, const wchar_t*))0x46e981)(type, w); // FindField<UProperty>
+    uint32_t* p = ((uint32_t * (*)(Obj, const wchar_t*))image(ADDR(0x46e981, 0x100074500)))(type, w); // FindField<UProperty>
     known[k] = p;
     return p;
 }
-// Address of "Name" or "Struct.Name". UProperty: +84 offset, +116 type of a structure or the bit of a bool
+// Address of "Name" or "Struct.Name"
 static char* at(Obj o, const char* path, uint32_t** prop = nullptr) {
     if (!o) return nullptr;
-    Obj type = (Obj)(uptr)o[13];
+    Obj type = typeOf(o);
     char* a = (char*)o;
     for (std::string s = path; s.size();) {
         size_t d = s.find('.');
         uint32_t* p = findProp(type, s.substr(0, d).c_str());
         if (!p) return nullptr;
-        a += p[21];
-        type = (Obj)(uptr)p[29];
+        a += placeOf(p);
+        type = structOf(p);
         if (prop) *prop = p;
         s = d == s.npos ? "" : s.substr(d + 1);
     }
@@ -47,33 +47,28 @@ template <class T> static T get(Obj o, const char* path, T none = T()) {
 static bool flag(Obj o, const char* path) {
     uint32_t* p = nullptr;
     char* a = at(o, path, &p);
-    return a && *(uint32_t*)a & p[29];
+    return a && *(uint32_t*)a & bitOf(p);
 }
 static void setFlag(Obj o, const char* path, bool on) {
     uint32_t* p = nullptr;
     char* a = at(o, path, &p);
-    if (a) *(uint32_t*)a = on ? *(uint32_t*)a | p[29] : *(uint32_t*)a & ~p[29];
+    if (a) *(uint32_t*)a = on ? *(uint32_t*)a | bitOf(p) : *(uint32_t*)a & ~bitOf(p);
 }
 static std::string text(Obj o, const char* path) {
     Array a = get<Array>(o, path, Array{nullptr, 0, 0});
     return a.num > 0 ? narrow((wchar_t*)a.data, 200) : "";
 }
 static bool isA(Obj o, const char* cls) {
-    static std::map<std::pair<uint32_t, std::string>, bool> known;
+    static std::map<std::pair<Obj, std::string>, bool> known;
     if (!o) return false;
-    auto k = std::make_pair(o[13], std::string(cls));
+    auto k = std::make_pair(typeOf(o), std::string(cls));
     auto it = known.find(k);
     if (it != known.end()) return it->second;
     bool r = false;
-    // UStruct: +64 the class above
-    for (Obj c = (Obj)(uptr)o[13]; c && !r; c = (Obj)(uptr)c[16]) r = objectName(c) == cls;
+    for (Obj c = typeOf(o); c && !r; c = superOf(c)) r = objectName(c) == cls;
     return known[k] = r;
 }
-Obj player() {
-    char* engine = **(char***)0x87c560;
-    if (!engine || *(int*)(engine + 1152) < 1) return nullptr;
-    return **(Obj**)(engine + 1148);
-}
+Obj player() { return firstPlayer(); }
 bool playerExec(const char* command) {
     Obj p = player();
     if (!p) return false;
@@ -81,8 +76,8 @@ bool playerExec(const char* command) {
     size_t n = 0;
     for (; command[n] && n < 127; n++) w[n] = command[n];
     w[n] = 0;
-    void* log = *(void**)0x947490; // GLog
-    return ((int (*)(Obj, const wchar_t*, void*))((uptr*)(uptr)p[0])[75])(p, w, log);
+    void* log = *(void**)image(ADDR(0x947490, 0x100bb3938)); // GLog
+    return ((int (*)(Obj, const wchar_t*, void*))methodsOf(p)[75])(p, w, log);
 }
 // ---- what can be tapped
 struct Target {
@@ -161,12 +156,12 @@ struct Found {
 };
 static std::vector<Found> treasures;
 enum { OTHER, TREASURE, OPTIONS, PAUSE };
-static int kind(uint32_t c) {
-    static std::unordered_map<uint32_t, int> known;
+static int kind(Obj c) {
+    static std::unordered_map<Obj, int> known;
     auto it = known.find(c);
     if (it != known.end()) return it->second;
     int r = OTHER;
-    for (Obj k = (Obj)(uptr)c; k && !r; k = (Obj)(uptr)k[16]) {
+    for (Obj k = c; k && !r; k = superOf(k)) {
         std::string n = objectName(k);
         r = n == "SwordTouchRewardActor" ? TREASURE : n == "SwordUserOptionsList" ? OPTIONS : n == "SwordPauseMenuScene" ? PAUSE : OTHER;
     }
@@ -191,8 +186,9 @@ static void noQuestions(Obj pawn) {
     }
 }
 // looks through a part of all objects in each picture, a round takes about half a second
+static Array allObjects() { return *(Array*)image(ADDR(0x9f4e78, 0x100cb29a8)); } // UObject::GObjObjects
 static void lookAround() {
-    Array all = *(Array*)0x9f4e78; // UObject::GObjObjects
+    Array all = allObjects();
     static int next = 0;
     static std::vector<Found> fresh;
     int part = std::max(1000, all.num / 16);
@@ -204,7 +200,7 @@ static void lookAround() {
             return;
         }
         Obj o = ((Obj*)all.data)[next];
-        int k = o && o[13] ? kind(o[13]) : OTHER;
+        int k = o && typeOf(o) ? kind(typeOf(o)) : OTHER;
         if (k == TREASURE) fresh.push_back({next, o});
         else if (k) noAdverts(o, k);
     }
@@ -217,9 +213,9 @@ static void treasureTargets() {
     float sp = sinf(turn[0] * U), cp = cosf(turn[0] * U), sy = sinf(turn[1] * U), cy = cosf(turn[1] * U), sr = sinf(turn[2] * U), cr = cosf(turn[2] * U);
     float ax[3][3] = {{cp * cy, cp * sy, sp}, {sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp}, {-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp}};
     float scale = g_w / 2.f / tanf(view[6] * 0.00872665f);
-    Array all = *(Array*)0x9f4e78;
+    Array all = allObjects();
     for (Found& f : treasures) {
-        if (f.index >= all.num || ((Obj*)all.data)[f.index] != f.o || f.o[3] & 0x402) continue; // gone or going
+        if (f.index >= all.num || ((Obj*)all.data)[f.index] != f.o || flagsOf(f.o) & 0x402) continue; // gone or going
         if (!flag(f.o, "bEnableMobileTouch") || flag(f.o, "bHidden") || !get<Obj>(f.o, "WorldInfo")) continue;
         float* b = (float*)at(get<Obj>(f.o, "CollisionComponent"), "Bounds"); // middle, half size, radius
         if (!b) continue;
@@ -293,10 +289,10 @@ static float ringX, ringY; // pixels of the window
 static bool moved;         // the ring was moved since this menu opened
 // Runs a function that is written in script (native ones read their parameters in another way). parms: the parameters one after the other
 static bool runScript(Obj o, const char* function, void* parms) {
-    for (Obj c = o ? (Obj)(uptr)o[13] : nullptr; c; c = (Obj)(uptr)c[16]) // UStruct: +64 the class above, +68 its first member; UField: +60 the next one
-        for (Obj f = (Obj)(uptr)c[17]; f; f = (Obj)(uptr)f[15])
+    for (Obj c = o ? typeOf(o) : nullptr; c; c = superOf(c))
+        for (Obj f = firstOf(c); f; f = nextOf(f))
             if (objectName(f) == function && className2(f) == "Function") {
-                ((void (*)(Obj, Obj, void*, void*))((uptr*)(uptr)o[0])[65])(o, f, parms, nullptr); // ProcessEvent
+                ((void (*)(Obj, Obj, void*, void*))methodsOf(o)[65])(o, f, parms, nullptr); // ProcessEvent
                 return true;
             }
     return false;
@@ -323,7 +319,7 @@ static void answer(const std::string& q) {
         for (int i = 0; i < s.num; i++) {
             Obj scene = ((Obj*)s.data)[i];
             std::string line;
-            for (Obj c = scene ? (Obj)(uptr)scene[13] : nullptr; c; c = (Obj)(uptr)c[16]) line += objectName(c) + " ";
+            for (Obj c = scene ? typeOf(scene) : nullptr; c; c = superOf(c)) line += objectName(c) + " ";
             LOG("pad: scene %s%.0f %.0f %.0f %.0f noinput %d swallow %d", line.c_str(), get<float>(scene, "Left"), get<float>(scene, "Top"),
                 get<float>(scene, "Width"), get<float>(scene, "Height"), flag(scene, "bSceneDoesNotRequireInput"), flag(scene, "bSwollowInput"));
             Array a = get<Array>(scene, "MenuObjects", Array{nullptr, 0, 0});
@@ -350,7 +346,7 @@ static void answer(const std::string& q) {
         for (size_t g; (g = way.find('>')) != way.npos; way = way.substr(g + 1)) o = get<Obj>(o, way.substr(0, g).c_str());
         uint32_t* p = nullptr;
         char* a = at(o, way.c_str(), &p);
-        std::string type = p ? objectName((Obj)(uptr)p[13]) : "";
+        std::string type = p ? objectName(typeOf(p)) : "";
         if (type == "FloatProperty") *(float*)a = atof(q.c_str() + e);
         else if (type == "BoolProperty") setFlag(o, way.c_str(), atoi(q.c_str() + e));
         else if (type == "IntProperty") *(int*)a = atoi(q.c_str() + e);
@@ -370,13 +366,14 @@ static void answer(const std::string& q) {
         return;
     }
     if (!q.compare(0, 6, "#goto ")) { // "#goto SeqAct_StartChoiceMode_41": saves as if the player stood there and loads that
-        Array all = *(Array*)0x9f4e78;
+        Array all = allObjects();
         for (int i = 0; i < all.num; i++) {
             Obj o = ((Obj*)all.data)[i];
-            if (!o || !o[13] || objectName(o) != q.substr(6) || className2(o) != "SeqAct_StartChoiceMode") continue;
+            if (!o || !typeOf(o) || objectName(o) != q.substr(6) || className2(o) != "SeqAct_StartChoiceMode") continue;
             if (char* g = at(get<Obj>(pc, "PlayerPawn"), "GenerationCount"))
                 if (!*(int*)g) *(int*)g = 1; // no ordinary fight belongs into the prologue, its rules would start the same film for ever
-            uint32_t parms[64] = {o[11], o[12], 0, 0, (uint32_t)(uptr)o}; // its name, no name, itself
+            uint32_t parms[64] = {nameOf(o), numberOf(o)}; // its name, no name, itself
+            memcpy(parms + 4, &o, sizeof o);
             bool ok = runScript(pc, "SaveChoiceModePoint", parms);
             LOG("goto %s: %d %d", q.c_str() + 6, ok, playerExec("open Birthright_p"));
             return;
@@ -441,8 +438,8 @@ static void scrollTo(const Target& t) {
     uint32_t* p = nullptr;
     char *from = at(t.list, "SelectedItem", &p), *to = at(t.list, "Movement.OrigSelectedItem"), *all = at(t.list, "Movement.FullMovement"),
          *time = at(t.list, "Movement.TotalTime"), *now = at(t.list, "Movement.CurrentTime");
-    if (!from || !to || !all || !time || !now || p[17] > 64) return;
-    memcpy(to, from, p[17]); // +68: the size of the structure
+    if (!from || !to || !all || !time || !now || sizeOf(p) > 64) return;
+    memcpy(to, from, sizeOf(p));
     *(float*)all = move;
     *(float*)time = 0.2f;
     *(float*)now = 0;
@@ -831,7 +828,7 @@ static void speed() {
 // The limit of the engine works with a clock of its own (Engine.MaxSmoothedFrameRate = 35), pace.h does that better.
 extern int g_fps;
 static void noLimit() {
-    Obj engine = *(Obj*)0xa010b0; // GEngine, the address is in UEngine::execGetEngine
+    Obj engine = (Obj)gameEngine();
     if (engine && g_fps == 30 && flag(engine, "bSmoothFrameRate")) {
         LOG("limit of the engine: %.0f to %.0f pictures per second, now by the display", get<float>(engine, "MinSmoothedFrameRate"), get<float>(engine, "MaxSmoothedFrameRate"));
         setFlag(engine, "bSmoothFrameRate", false);
@@ -881,7 +878,12 @@ static void frame() {
 }
 static void (*tickWas)(void*);
 void padHooks() {
-    tickWas = (void (*)(void*))hook(0x77f350, {0xb5f0, 0xaf03, 0xe92d, 0x0d00}, alignThunk(F(+[](void* o) {
+#ifdef __aarch64__
+    std::initializer_list<Insn> code = {0x6dba23e9, 0xa90167fa, 0xa9025ff8, 0xa90357f6};
+#else
+    std::initializer_list<Insn> code = {0xb5f0, 0xaf03, 0xe92d, 0x0d00};
+#endif
+    tickWas = (void (*)(void*))hook(ADDR(0x77f350, 0x100920db4), code, alignThunk(F(+[](void* o) {
         frame();
         tickWas(o);
     })));

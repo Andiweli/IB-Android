@@ -1,4 +1,7 @@
 #include "packs.h"
+#include "tex.h"
+#include <atomic>
+#include <time.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -69,6 +72,17 @@ int64_t packSize(int fd) {
     Open* o = of(fd);
     return o ? o->p->size : -1;
 }
+static std::atomic<int> rn, rkb, rus;
+static int64_t us() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
+}
+std::string packTimes() {
+    char b[100];
+    snprintf(b, sizeof b, "packages: %d reads, %d MB, %d ms; ", rn.exchange(0), rkb.exchange(0) >> 10, rus.exchange(0) / 1000);
+    return b;
+}
 static ssize_t readAt(int fd, const Pack& p, char* d, size_t n, int64_t at) {
     if (at < 0) return errno = EINVAL, -1;
     if (at >= p.size) return 0;
@@ -87,11 +101,30 @@ static ssize_t readAt(int fd, const Pack& p, char* d, size_t n, int64_t at) {
         }
         size_t k = i < p.h.size() ? std::min(n - got, (size_t)(p.h[i].from - x)) : n - got;
         uint32_t gone = i < p.h.size() ? p.gone[i] : p.h.empty() ? 0 : p.gone.back() + p.h.back().to - p.h.back().from;
+        int64_t t = us();
         ssize_t r = pread64(fd, d + got, k, x - gone);
+        rn++, rkb += (int)(k >> 10), rus += (int)(us() - t);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0 && !got) return -1;
         if (r <= 0) break;
         got += r;
+    }
+    // before every hole lies the note of a texture (32 bytes, tex.cpp)
+    for (auto h = std::lower_bound(p.h.begin(), p.h.end(), (uint32_t)at + 32, [](const Hole& h, uint32_t a) { return h.from < a; });
+         h != p.h.end() && h->from <= at + (int64_t)got; h++) {
+        texSoon(d + (h->from - 32 - at));
+        // The small levels behind it have a note but no hole. A level: 8 bytes, its size, its place in the file, itself, width and height.
+        static const bool small = [] {
+            char b[PROP_VALUE_MAX] = "";
+            testProp("debug.ibl.small", b);
+            return b[0] != '0';
+        }();
+        for (int64_t q = (int64_t)h->to + 8 - at; small && q + 48 <= (int64_t)got;) {
+            uint32_t v[2];
+            memcpy(v, d + q + 8, 8);
+            if (v[1] != q + at + 16 || v[0] < 32 || v[0] > 1024 || !texSoon(d + q + 16)) break;
+            q += 16 + v[0] + 8;
+        }
     }
     return got;
 }

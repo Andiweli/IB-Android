@@ -14,9 +14,7 @@
 struct Range {
     uptr loc, len;
 };
-struct R4 {
-    float x, y, w, h;
-};
+static const uptr NONE = ~(uptr)0 >> 1; // NSNotFound
 extern int g_memMB;
 static id S(const std::string& s) { return autorelease(str(s)); }
 static id I(int64_t i) { return autorelease(num(0, true, i)); }
@@ -195,7 +193,7 @@ void setupFoundation2() {
             for (auto* t : {&x, &y})
                 for (auto& c : *t) c = (char)tolower(c);
         size_t p = o & 4 ? x.rfind(y) : x.find(y);
-        return p == x.npos ? Range{0x7fffffff, 0} : Range{p, y.size()};
+        return p == x.npos ? Range{NONE, 0} : Range{p, y.size()};
     });
     D(N, "caseInsensitiveCompare:", [](id a, SEL, id b) -> long {
         int r = strcasecmp(cstr(a).c_str(), cstr(b).c_str());
@@ -238,7 +236,7 @@ void setupFoundation2() {
         std::string x = cstr(a);
         for (size_t i = 0; i < x.size(); i++)
             if (in(c, x[i])) return {i, 1};
-        return {0x7fffffff, 0};
+        return {NONE, 0};
     });
     const char* C = "NSScanner";
     hostClass(C);
@@ -309,7 +307,7 @@ void setupFoundation2() {
             auto& v = st(o)->arr;
             for (size_t i = 0; i < v.size(); i++)
                 if (v[i] == x || (s[13] == ':' && msg<uptr>(v[i], "isEqual:", x) & 255)) return i;
-            return 0x7fffffff;
+            return NONE;
         });
     D(R, "makeObjectsPerformSelector:", [](id o, SEL, SEL s) {
         for (id x : std::vector<id>(st(o)->arr)) ((void (*)(id, SEL))hsa_lookup(x, s))(x, s);
@@ -319,7 +317,7 @@ void setupFoundation2() {
         uint8_t stop = 0;
         uptr i = 0;
         for (id x : std::vector<id>(st(o)->arr)) {
-            ((void (*)(id, id, uptr, uint8_t*))((void**)b)[3])(b, x, i++, &stop);
+            ((void (*)(id, id, uptr, uint8_t*))blockFn(b))(b, x, i++, &stop);
             if (stop) break;
         }
     });
@@ -530,6 +528,6 @@ void setupFoundation2() {
         *v = str(n + 1);
         addSyms({{n, v}});
     }
-    static float level = 2000;
+    static CGFloat level = 2000;
     addSyms({{"_UIWindowLevelAlert", &level}});
 }

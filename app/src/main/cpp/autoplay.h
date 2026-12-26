@@ -12,7 +12,7 @@ static void tapButton(int b, double hold = 0.1, double after = 0) {
 }
 static std::string filmName(Obj o) {
     std::string s = objectName(o);
-    while (o && o[10]) o = (Obj)(uptr)o[10];
+    while (o && outerOf(o)) o = outerOf(o);
     return objectName(o) + "." + s;
 }
 static void autoFilm(double t) {
@@ -23,7 +23,7 @@ static void autoFilm(double t) {
     static bool tried, in;
     static double begun, skipped;
     Obj f = get<Obj>(pc, "ControllingDirTrackInst"); // track, its group, the film
-    for (int i = 0; f && i < 2; i++) f = (Obj)(uptr)f[10];
+    for (int i = 0; f && i < 2; i++) f = outerOf(f);
     bool cinema = mode == M_CINEMA && !menuOpen;
     static int again;
     if (cinema && !in && f && f == film && filmName(f).find("GodKing.") == std::string::npos) LOG("auto: the same film again, %d", ++again);

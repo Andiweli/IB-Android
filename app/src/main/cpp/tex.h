@@ -22,6 +22,9 @@ std::mutex& texLock();
 bool texNote(const void* d, size_t n);
 const void* texStored(const void* d, int& alpha, size_t& size); // alpha: -1 as it is stored, otherwise the form that is wanted
 const void* texConvert(const void* d, size_t n, int w, int h, bool two, int& alpha, size_t& size);
+// The game has read a stretch of a package: the notes in it say which textures it wants next. They are fetched and unpacked beside its own work.
+bool texSoon(const void* note); // false: this is no note
+std::string texTimes(); // what the textures cost since the last call
 // Import: converts the textures of one package in memory. Each leaves a note there and a hole after it that need not be written. place: from
 // where to where they are in textures.bin, the ones of a package follow each other.
 void texUse(const std::string& file); // where the converted textures are

@@ -4,7 +4,7 @@ Unofficial Android launcher for the iOS version of the first **Infinity Blade**.
 replaces the Apple system functions with Android ones. The game is not emulated and not rebuilt.
 
 ![OS](https://img.shields.io/badge/Android-4.1%2B-green)
-![Architecture](https://img.shields.io/badge/architecture-32bit-orange)
+![Architecture](https://img.shields.io/badge/architecture-32bit%20%2F%2064bit-orange)
 ![Controls](https://img.shields.io/badge/Controls-Gamepad%20%2F%20Touch-blueviolet)
 ![AI](https://img.shields.io/badge/AI-assisted%20coding-6e7781)
 
@@ -22,7 +22,7 @@ replaces the Apple system functions with Android ones. The game is not emulated 
 
 ## Features
 
-- Runs the original iOS game code (32-bit, Unreal Engine 3)
+- Runs the original iOS game code (Unreal Engine 3): the 64-bit program of the game on 64-bit devices, the 32-bit one on older devices like the OUYA
 - Written for Android 4.1 and newer, with the **OUYA** in mind
 - One-time import of the game files from your IPA. The textures are converted for the graphics chip of the device, so nothing has to be converted
   while you play
@@ -42,6 +42,7 @@ As of version 1.0:
 | Import of the IPA | Works on the Retroid Pocket Flip 2 (less than a minute) and on the OUYA (4 minutes, onto a USB drive). An import that was broken off goes on where it was |
 | Opening fight, castle, God King, next bloodline | Works. A test that plays by itself also got past the God King, through the ending and the credits. **Nobody has played the whole game by hand yet** |
 | Arena (survival) | Works without internet, also with the controller |
+| 64-bit program | Tested on the Retroid only: import, saving, fights with the controller and with touch, magic, super attack, first round of the arena, inventory, shop and options. The test that plays by itself went from the middle of the castle past the God King to the credits in 15 minutes without a crash. A saved game goes on in the 32-bit and in the 64-bit program. Other 64-bit devices, also those without 32-bit apps, are not tested |
 | Fights with a controller | Strikes, combos, parrying, shield, dodging, magic, super attack and finishing moves work |
 | Character, inventory, shop, options | Work with the controller |
 | Films | Fast forward works wherever the original allows it. Hold the button: a short press only skips about a second. In the last scene the game asks first whether you really want to skip |
@@ -55,8 +56,8 @@ As of version 1.0:
 
 | Device | Frames per second |
 |---|---|
-| Retroid Pocket Flip 2 (Android 13), 1920x1080 | 30, every picture stays for exactly two refreshes of the display. When the next section loads, the picture stops for up to one second |
-| OUYA (Android 4.1), 1280x720 | 30, every picture stays for exactly two refreshes of the display, in fights and in the castle. Pages full of text at the start run at 18 to 25. The start of the game, a new bloodline and a section that is reached with fast forward can take 4 to 6 seconds to load, the picture stands still meanwhile |
+| Retroid Pocket Flip 2 (Android 13), 1920x1080 | 30, every picture stays for exactly two refreshes of the display. When the next section loads, the picture stops for up to half a second |
+| OUYA (Android 4.1), 1280x720 | 30, every picture stays for exactly two refreshes of the display, in fights and in the castle. Pages full of text at the start run at 18 to 25. The start of the game, a new bloodline and a section that is reached with fast forward can take 4 to 7 seconds to load, the picture stands still meanwhile |
 
 The original limits itself to 35 frames per second. A display with 60 Hz can't show that evenly, so the app uses 30. The game runs at the same
 speed either way. If you prefer the original limit, change `fps=30` to `fps=35` in the file `options.txt`, which the app writes into the folder with
@@ -64,8 +65,7 @@ the game files (`Android/data/com.ast.infinityblade/files`, or `InfinityBlade` o
 
 ## Requirements
 
-- An ARM device that can run **32-bit apps**, with Android 4.1 or newer and OpenGL ES 2.0. Many phones since 2023 run 64-bit apps only, the game
-  can't start there
+- An ARM device, 32-bit or 64-bit, with Android 4.1 or newer and OpenGL ES 2.0
 - About 1.1 GB of free space, plus room for the IPA itself during the import if it is not on a USB drive
 - A game controller or a touchscreen
 - Your own IPA file of Infinity Blade, **iOS version 1.4.3**

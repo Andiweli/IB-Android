@@ -7,6 +7,11 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <unordered_map>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <pthread.h>
+#include <time.h>
 #include <zlib.h>
 TexKind g_tex = TEX_NONE;
 TexKind texKind(const char* e, bool es3, const std::string& dir) {
@@ -46,7 +51,7 @@ static std::unordered_map<uint64_t, Where> known;
 static std::string name;
 static int fd = -1;
 static int64_t fend;
-static std::mutex mx;
+static std::mutex mx, km; // mx: the converter and its file, km: only the table of contents, for a moment
 std::mutex& texLock() { return mx; }
 void texUse(const std::string& f) {
     std::lock_guard<std::mutex> l(mx);
@@ -139,19 +144,155 @@ static void pack(Work& k) {
 static bool store(uint64_t key, int a, const std::vector<uint8_t>& d, uint32_t full) { // under mx
     Head h = {key, (uint32_t)d.size(), (uint32_t)a, full, 0};
     if (pwrite64(fd, d.data(), d.size(), fend + sizeof h) != (ssize_t)d.size() || pwrite64(fd, &h, sizeof h, fend) != (ssize_t)sizeof h) return false;
-    known[key] = {fend + (int64_t)sizeof h, h.size, h.raw};
+    {
+        std::lock_guard<std::mutex> l(km);
+        known[key] = {fend + (int64_t)sizeof h, h.size, h.raw};
+    }
     fend += sizeof h + d.size();
     return true;
 }
-static bool load(const Where& w, std::vector<uint8_t>& out) {
-    static std::vector<uint8_t> z;
+static double now() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+static struct { // for the log: read, unpacked, waited for, found ready
+    double read, zip, wait;
+    int n, ready, late, lost;
+    size_t bytes;
+} cost;
+static std::mutex rm; // the helpers read one after the other, a drive with a head or a slow bus likes that better
+static int fdSoon = -1; // the helpers' own way to the file
+static bool load(const Where& w, std::vector<uint8_t>& out, std::vector<uint8_t>& z, bool count) {
     std::vector<uint8_t>& to = w.raw ? z : out;
+    double a = now();
     to.resize(w.size);
-    if (pread64(fd, to.data(), w.size, w.at) != (ssize_t)w.size) return false;
-    if (!w.raw) return true;
-    out.resize(w.raw);
-    uLongf n = w.raw;
-    return uncompress(out.data(), &n, z.data(), w.size) == Z_OK && n == w.raw;
+    {
+        std::unique_lock<std::mutex> l(rm, std::defer_lock);
+        if (!count) l.lock();
+        if (pread64(count || fdSoon < 0 ? fd : fdSoon, to.data(), w.size, w.at) != (ssize_t)w.size) return false;
+    }
+    double b = now();
+    bool ok = true;
+    if (w.raw) {
+        out.resize(w.raw);
+        uLongf n = w.raw;
+        ok = uncompress(out.data(), &n, z.data(), w.size) == Z_OK && n == w.raw;
+    }
+    if (count) cost.read += b - a, cost.zip += now() - b, cost.n++, cost.bytes += w.size;
+    return ok;
+}
+// ---- reading ahead
+struct Soon {
+    std::vector<uint8_t> d;
+    double t;
+    enum { WANTED, READING, READY, FAILED } s;
+};
+static const size_t SOON = 40 << 20; // so much may lie ready
+static std::unordered_map<uint64_t, std::shared_ptr<Soon>> soon;
+static std::deque<uint64_t> wish, got;
+static size_t soonSize;
+static std::mutex sm;
+static std::condition_variable sc, sd; // something to do, something done
+static void* soonThread(void*) {
+    pthread_setname_np(pthread_self(), "Textures");
+    {
+        std::lock_guard<std::mutex> l(mx);
+        if (openFile() && fdSoon < 0) fdSoon = open(name.c_str(), O_RDONLY);
+    }
+    std::vector<uint8_t> z;
+    for (;;) {
+        std::shared_ptr<Soon> x;
+        uint64_t key;
+        {
+            std::unique_lock<std::mutex> l(sm);
+            for (;;) {
+                // levels that the game leaves out do not block the place for ever
+                while (!got.empty()) {
+                    auto i = soon.find(got.front());
+                    if (i != soon.end() && (now() - i->second->t < 20000 || i->second->s == Soon::READING)) break;
+                    if (i != soon.end()) soonSize -= i->second->d.size(), soon.erase(i), cost.lost++;
+                    got.pop_front();
+                }
+                if (!wish.empty() && soonSize < SOON) break;
+                if (got.empty() && wish.empty()) sc.wait(l);
+                else sc.wait_for(l, std::chrono::milliseconds(500));
+            }
+            key = wish.front();
+            wish.pop_front();
+            auto i = soon.find(key);
+            if (i == soon.end() || i->second->s != Soon::WANTED) continue;
+            x = i->second;
+            x->s = Soon::READING;
+            x->t = now();
+            got.push_back(key);
+        }
+        Where w = {0, 0, 0};
+        {
+            std::lock_guard<std::mutex> l(km);
+            auto i = known.find(key);
+            if (i != known.end()) w = i->second;
+        }
+        bool ok = w.size && load(w, x->d, z, false);
+        std::lock_guard<std::mutex> l(sm);
+        x->s = ok ? Soon::READY : Soon::FAILED;
+        x->t = now();
+        soonSize += x->d.size();
+        sd.notify_all();
+    }
+    return nullptr;
+}
+bool texSoon(const void* d) {
+    static std::atomic<int> on{0}; // 1 yes, 2 no
+    Note t;
+    memcpy(&t, d, sizeof t);
+    if (g_tex == TEX_NONE || memcmp(t.m, "IBTEXLVL", 8) || on == 2) return false;
+    std::lock_guard<std::mutex> l(sm);
+    if (!on) {
+        char b[PROP_VALUE_MAX] = "";
+        testProp("debug.ibl.ahead", b);
+        int n = b[0] ? atoi(b) : 2;
+        on = 2;
+        for (pthread_t p; n > 0 && !pthread_create(&p, nullptr, soonThread, nullptr); n--) pthread_detach(p), on = 1;
+        if (on == 2) return false;
+    }
+    auto& x = soon[t.key];
+    if (x) return true;
+    x = std::make_shared<Soon>();
+    x->s = Soon::WANTED;
+    x->t = now();
+    wish.push_back(t.key);
+    sc.notify_one();
+    return true;
+}
+// Takes what lies ready. What is just being read is waited for, what is only on the list is read by the caller.
+static bool take(uint64_t key, std::vector<uint8_t>& out) {
+    std::unique_lock<std::mutex> l(sm);
+    auto i = soon.find(key);
+    if (i == soon.end()) return false;
+    std::shared_ptr<Soon> x = i->second;
+    if (x->s == Soon::WANTED) {
+        soon.erase(i);
+        cost.late++;
+        return false;
+    }
+    double a = now();
+    while (x->s == Soon::READING) sd.wait(l);
+    cost.wait += now() - a;
+    soon.erase(key);
+    soonSize -= x->d.size();
+    sc.notify_one();
+    if (x->s != Soon::READY) return false;
+    out.swap(x->d);
+    cost.ready++;
+    return true;
+}
+std::string texTimes() {
+    char b[200];
+    snprintf(b, sizeof b, "textures: %d ready (waited %.0f ms), %d read in the drawing thread (%d MB, read %.0f ms, unpacked %.0f ms, %d of them too late), %d not wanted", cost.ready,
+        cost.wait, cost.n, (int)(cost.bytes >> 20), cost.read, cost.zip, cost.late, cost.lost);
+    cost = {};
+    return b;
 }
 static Note note(uint64_t key, int a) {
     Note t = {{0}, key, (uint32_t)a, {0, 0, 0}};
@@ -162,9 +303,9 @@ bool texNote(const void* d, size_t n) { return n >= sizeof(Note) && !memcmp(d, "
 const void* texStored(const void* d, int& alpha, size_t& size) {
     Note t;
     memcpy(&t, d, sizeof t);
-    static std::vector<uint8_t> out;
+    static std::vector<uint8_t> out, z;
     auto i = openFile() ? known.find(t.key) : known.end();
-    if (i == known.end() || !load(i->second, out)) {
+    if (!take(t.key, out) && (i == known.end() || !load(i->second, out, z, true))) {
         LOG("texture level %llx missing", (unsigned long long)t.key);
         out.assign(out.size() ? out.size() : 16, 0);
     }
@@ -193,7 +334,7 @@ const void* texConvert(const void* d, size_t n, int w, int h, bool two, int& alp
     int a = alpha;
     if (a < 0) a = known.count(key + 1) ? 1 : known.count(key) ? 0 : -1;
     auto i = a < 0 ? known.end() : known.find(key + a);
-    if (i == known.end() || !load(i->second, k.o)) {
+    if (i == known.end() || !load(i->second, k.o, k.z, true)) {
         convert(d, w, h, two, a, k);
         if (f) {
             pack(k);

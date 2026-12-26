@@ -171,8 +171,15 @@ static bool there(const std::string& f, const Entry& e) {
     close(fd);
     return !n && c == e.crc;
 }
-// The program itself: the 32-bit half of the file, right version, not encrypted, code unchanged (the patches and addresses belong to exactly this
-// code). Only that half is kept.
+// The program itself: the half of the file for this kind of process, right version, not encrypted, code unchanged (the patches and addresses belong
+// to exactly this code). Only that half is kept.
+#ifdef __aarch64__
+static const char PROGRAM[] = "SwordGame64"; // the 32 bit half has the plain name, both can lie side by side
+static const uint32_t MACHO = 0xfeedfacf, CPU = 0x0100000c, HEAD = 32, SEGMENT = 0x19, SECTIONS = 72, SECTION = 80, SIZE = 40, PLACE = 48, LOCKED = 0x2c, CODE = 0xe2d3aca8;
+#else
+static const char PROGRAM[] = "SwordGame";
+static const uint32_t MACHO = 0xfeedface, CPU = 12, HEAD = 28, SEGMENT = 1, SECTIONS = 56, SECTION = 68, SIZE = 36, PLACE = 40, LOCKED = 0x21, CODE = 0xb6428664;
+#endif
 static int checkBinary(Bytes& b) {
     if (b.size() < 4096) return OTHER_VERSION;
     auto be = [&](size_t p) { return (uint32_t)b[p] << 24 | b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3]; };
@@ -180,7 +187,7 @@ static int checkBinary(Bytes& b) {
         uint32_t n = be(4);
         size_t at = 0, len = 0;
         for (uint32_t i = 0; i < n && i < 8; i++)
-            if (be(8 + i * 20) == 12) {
+            if (be(8 + i * 20) == CPU) {
                 at = be(16 + i * 20);
                 len = be(20 + i * 20);
             }
@@ -188,19 +195,19 @@ static int checkBinary(Bytes& b) {
         memmove(b.data(), b.data() + at, len);
         b.resize(len);
     }
-    if (u32(&b[0]) != 0xfeedface || u32(&b[4]) != 12) return OTHER_VERSION;
-    size_t p = 28;
+    if (u32(&b[0]) != MACHO || u32(&b[4]) != CPU) return OTHER_VERSION;
+    size_t p = HEAD;
     uint32_t n = u32(&b[16]);
     int r = OTHER_VERSION;
-    for (uint32_t i = 0; i < n && p + 56 < b.size(); i++) {
+    for (uint32_t i = 0; i < n && p + SECTIONS < b.size(); i++) {
         uint32_t c = u32(&b[p]), l = u32(&b[p + 4]);
-        if (c == 0x21 && u32(&b[p + 16])) return ENCRYPTED;
-        if (c == 1)
-            for (size_t z = p + 56; z + 68 <= p + l && z + 68 <= b.size(); z += 68)
+        if (c == LOCKED && u32(&b[p + 16])) return ENCRYPTED;
+        if (c == SEGMENT)
+            for (size_t z = p + SECTIONS; z + SECTION <= p + l && z + SECTION <= b.size(); z += SECTION)
                 if (!memcmp(&b[z], "__text\0", 7)) {
-                    size_t f = u32(&b[z + 40]), s = u32(&b[z + 36]);
+                    size_t f = u32(&b[z + PLACE]), s = u32(&b[z + SIZE]);
                     if (f + s > b.size()) return DAMAGED;
-                    if ((uint32_t)crc32(crc32(0, nullptr, 0), &b[f], s) == 0xb6428664) r = OK;
+                    if ((uint32_t)crc32(crc32(0, nullptr, 0), &b[f], s) == CODE) r = OK;
                 }
         p += l;
     }
@@ -288,7 +295,20 @@ static bool skip(const std::string& n) {
     return pre("_CodeSignature") || pre("SC_Info") || n == "iTunesArtwork" || (pre("Icon") && suf(".png")) ||
            pre("Default-") || pre("AppIcon");
 }
-static int run(int fd, const std::string& dir) {
+// Complete or not there at all: an update writes it into a finished import.
+static int writeProgram(const std::string& to, const Bytes& b) {
+    std::string t = to + ".part";
+    int o = open(t.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (o < 0) return noWrite();
+    int r = put(o, b.data(), b.size());
+    if (!r && fsync(o)) r = noWrite();
+    if (close(o) && !r) r = noWrite();
+    if (!r && rename(t.c_str(), to.c_str())) r = noWrite();
+    if (r) unlink(t.c_str());
+    return r;
+}
+// more: the data are there already, only the program for this kind of process is missing
+static int run(int fd, const std::string& dir, bool more) {
     std::vector<Entry> all, v;
     int r = listZip(fd, all);
     if (r) return r;
@@ -328,6 +348,7 @@ static int run(int fd, const std::string& dir) {
     if (unpack(fd, *bin, -1, &code, true)) return DAMAGED;
     if ((r = checkBinary(code))) return r;
     std::string out = dir + "/SwordGame.app";
+    if (more) return writeProgram(out + "/" + PROGRAM, code);
     unlink((dir + "/import.ok").c_str());
     mkdir(out.c_str(), 0777);
     // An import that was broken off goes on where it was, but only with files of the same kind.
@@ -362,7 +383,7 @@ static int run(int fd, const std::string& dir) {
         SAY("import: %lld MB free, %lld MB there, %lld MB needed", fr >> 20, have >> 20, need >> 20);
         if (fr + have < need) return NO_SPACE;
     }
-    if ((r = writeFile(out + "/SwordGame", code.data(), code.size()))) return r;
+    if ((r = writeProgram(out + "/" + PROGRAM, code))) return r;
     Bytes().swap(code);
     totalB = total;
     std::set<std::string> dirs;
@@ -407,11 +428,11 @@ static int run(int fd, const std::string& dir) {
             }
         }
     };
-    std::vector<std::thread> more;
+    std::vector<std::thread> others;
     long cores = sysconf(_SC_NPROCESSORS_CONF);
-    for (long i = 1; i < std::min(std::max(cores, 2l), 8l); i++) more.emplace_back(work);
+    for (long i = 1; i < std::min(std::max(cores, 2l), 8l); i++) others.emplace_back(work);
     work();
-    for (auto& t : more) t.join();
+    for (auto& t : others) t.join();
     if (bad) return bad;
     texFinished();
     static const char ok[] = "1.4.3 2\n";
@@ -420,7 +441,7 @@ static int run(int fd, const std::string& dir) {
     return OK;
 }
 #define J(r, n) extern "C" JNIEXPORT r JNICALL Java_com_ast_infinityblade_ImportActivity_##n
-J(void, nStart)(JNIEnv* e, jclass, jint fd, jstring dir) {
+J(void, nStart)(JNIEnv* e, jclass, jint fd, jstring dir, jboolean more) {
     if (result == RUNNING) {
         close(fd);
         return;
@@ -431,10 +452,10 @@ J(void, nStart)(JNIEnv* e, jclass, jint fd, jstring dir) {
     result = RUNNING;
     doneB = 0;
     totalB = 0;
-    std::thread([fd, d] {
+    std::thread([fd, d, more] {
         timespec a, b;
         clock_gettime(CLOCK_MONOTONIC, &a);
-        int r = run(fd, d);
+        int r = run(fd, d, more);
         close(fd);
         clock_gettime(CLOCK_MONOTONIC, &b);
         SAY("import result %d after %ld s", r, (long)(b.tv_sec - a.tv_sec));

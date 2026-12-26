@@ -8,6 +8,9 @@
     <string name="import_choose">Datei auswählen …</string>
     <string name="import_again">Erneut suchen</string>
     <string name="import_running">Die Spieldaten werden gespeichert (etwa 1 GB). Das passiert nur einmal und dauert ein paar Minuten.</string>
+    <string name="import_title_more">Update: eine Datei fehlt noch</string>
+    <string name="import_more">Diese Version nutzt einen anderen Teil des Spielprogramms, den nur deine IPA-Datei enthält. Deine Spieldaten und dein Spielstand bleiben, wie sie sind. Das dauert ein paar Sekunden und passiert nur einmal.</string>
+    <string name="import_running_more">Das Programm wird gespeichert. Das dauert ein paar Sekunden.</string>
     <string name="import_error_2">Diese Datei ist keine gültige IPA-Datei.</string>
     <string name="import_error_3">Diese IPA-Datei gehört zu einer anderen App.</string>
     <string name="import_error_4">Diese IPA-Datei enthält eine andere Version. Benötigt wird Version 1.4.3.</string>

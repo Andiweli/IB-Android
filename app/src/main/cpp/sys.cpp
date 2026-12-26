@@ -242,8 +242,9 @@ static void* tstart(void* p) {
 static int tcreate(pthread_t* t, const pthread_attr_t*, void* f, void* a) {
     pthread_attr_t at;
     pthread_attr_init(&at);
-    void* st = lowStack(&at, 1 << 20);
-    if (!st) pthread_attr_setstacksize(&at, 1 << 20);
+    const size_t room = sizeof(void*) << 18; // 1 MB, in 64 bit 2 MB
+    void* st = lowStack(&at, room);
+    if (!st) pthread_attr_setstacksize(&at, room);
     pthread_t h;
     int r = pthread_create(&h, &at, tstart, new TS{f, a});
     if (!r) lowStackThread(st, h, false);
@@ -338,6 +339,16 @@ static void putStat(char* d, const struct stat& s) {
     auto w32 = [&](int o, uint32_t v) { memcpy(d + o, &v, 4); };
     auto w64 = [&](int o, uint64_t v) { memcpy(d + o, &v, 8); };
     auto w16 = [&](int o, uint16_t v) { memcpy(d + o, &v, 2); };
+#ifdef __aarch64__
+    memset(d, 0, 144);
+    w64(96, s.st_size);
+    w64(104, s.st_blocks);
+    w32(112, 4096);
+    w64(32, s.st_atime);
+    w64(48, s.st_mtime);
+    w64(64, s.st_ctime);
+    w64(80, s.st_ctime);
+#else
     memset(d, 0, 108);
     w64(60, s.st_size);
     w64(68, s.st_blocks);
@@ -346,6 +357,7 @@ static void putStat(char* d, const struct stat& s) {
     w32(36, s.st_mtime);
     w32(44, s.st_ctime);
     w32(52, s.st_ctime);
+#endif
     w32(0, s.st_dev);
     w16(4, s.st_mode);
     w16(6, s.st_nlink);
@@ -378,9 +390,15 @@ struct Aio {
 static Aio rdAio(char* c) {
     Aio a;
     memcpy(&a.fd, c, 4);
+#ifdef __aarch64__
+    memcpy(&a.off, c + 8, 8);
+    memcpy(&a.buf, c + 16, 8);
+    memcpy(&a.n, c + 24, 8);
+#else
     memcpy(&a.off, c + 4, 8);
     memcpy(&a.buf, c + 12, 4);
     memcpy(&a.n, c + 16, 4);
+#endif
     return a;
 }
 static std::mutex am;
@@ -604,10 +622,20 @@ static int gsysctl(int* m, unsigned n, void* o, size_t* l, void*, size_t) {
         return 0;
     }
     if (o && l) memset(o, 0, *l);
+    if (!o && l) *l = 0; // the list of processes: nothing to see
     return 0;
 }
 static va_list* mkva(char* p, va_list* v) {
+#ifdef __aarch64__
+    struct { // no registers left: everything is taken from the stack, 8 bytes each, as iOS does it
+        void *stack, *gr, *vr;
+        int grs, vrs;
+    } q = {p, nullptr, nullptr, 0, 0};
+    static_assert(sizeof q == sizeof *v, "va_list");
+    memcpy(v, &q, sizeof q);
+#else
     memcpy(v, &p, 4);
+#endif
     return v;
 }
 struct SC2 {
@@ -623,7 +651,7 @@ template <class T> static uint64_t bits(T v) {
 }
 static void dispAsync(id q, id b) {
     b = blockCopy(b);
-    auto run = [b] { ((void (*)(id))((void**)b)[3])(b); };
+    auto run = [b] { ((void (*)(id))blockFn(b))(b); };
     if (q == (id)resolveSymbol("__dispatch_main_q")) mainPost(run);
     else {
         auto* f = new std::function<void()>(run);
@@ -724,6 +752,13 @@ void setupSys() {
              return r;
          })},
         {"_readdir", A([](DIR* d) -> void* { return greaddir(d); })},
+#ifdef __aarch64__
+        {"_lseek", A([](int f, int64_t o, int w) -> int64_t { return packSeek(f, o, w); })},
+        {"_fseeko", A([](FILE* f, int64_t o, int w) -> int { return fseek(f, o, w); })},
+        {"___sincos_stret", A([](double a) -> SC2 { return {sin(a), cos(a)}; })},
+        {"___sincosf_stret", A([](float a) -> SC2f { return {sinf(a), cosf(a)}; })},
+        {"_ftello", A([](FILE* f) -> int64_t { return ftell(f); })},
+#else
         {"_lseek", A([](int f, uint32_t lo, uint32_t hi, int w) -> int64_t { return packSeek(f, (int64_t)(((uint64_t)hi << 32) | lo), w); })},
         {"_fseeko", A([](FILE* f, uint32_t lo, uint32_t, int w) -> int { return fseek(f, (long)lo, w); })},
         {"_ftello", A([](FILE* f) -> int64_t { return ftell(f); })}, {"___sincos_stret", A([](double* o, uint32_t lo, uint32_t hi) {
@@ -771,6 +806,7 @@ void setupSys() {
              memset(p, c, n);
              p[n] = 0;
          })},
+#endif
         {"__Unwind_Resume", A([](void*) {
              LOG("unwind resume");
              abort();
@@ -992,7 +1028,7 @@ void setupSys() {
              if (e) *e = (wchar_t*)s + (q - t);
              return v;
          })},
-        {"_dispatch_async", A([](id q, id b) { dispAsync(q, b); })}, {"_dispatch_sync", A([](id, id b) { ((void (*)(id))((void**)b)[3])(b); })},
+        {"_dispatch_async", A([](id q, id b) { dispAsync(q, b); })}, {"_dispatch_sync", A([](id, id b) { ((void (*)(id))blockFn(b))(b); })},
         {"_dispatch_get_global_queue", A([](long, unsigned long) -> id {
              static void* q[8];
              return q;

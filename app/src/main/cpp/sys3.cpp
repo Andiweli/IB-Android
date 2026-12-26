@@ -267,10 +267,10 @@ struct B16 {
     uint8_t b[16];
 };
 struct T6 {
-    float v[6];
+    CGFloat v[6];
 };
 struct R4 {
-    float x, y, w, h;
+    CGFloat x, y, w, h;
 };
 void setupSys3() {
 #define H(n) {"_" #n, alignThunk(F(n))}
@@ -280,7 +280,7 @@ void setupSys3() {
         {"_exp2f", A([](float a) -> float { return powf(2, a); })}, {"_ldexpf", A([](float a, int n) -> float { return ldexpf(a, n); })},
         {"_pause", A([]() -> int { return usleep(1000000), -1; })}, {"_getprogname", A([]() -> const char* { return "SwordGame"; })},
         {"_sigaction", A([](int, const void*, void* old) -> int {
-             if (old) memset(old, 0, 12);
+             if (old) memset(old, 0, sizeof(void*) + 8);
              return 0;
          })},
         {"_sigaltstack", F(hsa_ret0)}, {"_dladdr", F(hsa_ret0)}, {"_ioctl", A([]() -> int { return -1; })},
@@ -319,7 +319,11 @@ void setupSys3() {
              s->c.notify_one();
              return 0;
          })},
+#ifdef __aarch64__
+        {"_dispatch_semaphore_wait", A([](Sem* s, uint64_t t) -> long {
+#else
         {"_dispatch_semaphore_wait", A([](Sem* s, uint32_t, uint64_t t) -> long {
+#endif
              std::unique_lock<std::mutex> l(s->m);
              while (s->n <= 0) {
                  if (!t) return 49;
@@ -330,7 +334,7 @@ void setupSys3() {
              return 0;
          })}});
     // memory of the kernel's kind
-    static uint32_t page = 4096;
+    static uptr page = 4096;
     static uint8_t zeros[64];
     addSyms({{"_vm_page_size", &page}, {"_NDR_record", zeros}, {"_UIBackgroundTaskInvalid", zeros}, {"__OBJC_EHTYPE_id", zeros},
         {"_vm_allocate", A([](uint32_t, void** a, size_t n, int) -> int {
@@ -340,7 +344,7 @@ void setupSys3() {
              return 0;
          })},
         {"_vm_deallocate", A([](uint32_t, void* a, size_t n) -> int { return munmap(a, n) ? 1 : 0; })}, {"_vm_protect", F(hsa_ret0)},
-        {"_vm_read_overwrite", A([](uint32_t, const void* a, size_t n, void* d, uint32_t* o) -> int {
+        {"_vm_read_overwrite", A([](uint32_t, const void* a, size_t n, void* d, uptr* o) -> int {
              memcpy(d, a, n);
              if (o) *o = n;
              return 0;
@@ -396,20 +400,20 @@ void setupSys3() {
              }
              return str(r);
          })},
-        {"_CGAffineTransformRotate", A([](T6 t, float) -> T6 { return t; })}, {"_CGAffineTransformScale", A([](T6 t, float x, float y) -> T6 {
+        {"_CGAffineTransformRotate", A([](T6 t, CGFloat) -> T6 { return t; })}, {"_CGAffineTransformScale", A([](T6 t, CGFloat x, CGFloat y) -> T6 {
                                                                                    t.v[0] *= x;
                                                                                    t.v[1] *= x;
                                                                                    t.v[2] *= y;
                                                                                    t.v[3] *= y;
                                                                                    return t;
                                                                                })},
-        {"_CGAffineTransformTranslate", A([](T6 t, float x, float y) -> T6 {
+        {"_CGAffineTransformTranslate", A([](T6 t, CGFloat x, CGFloat y) -> T6 {
              t.v[4] += t.v[0] * x + t.v[2] * y;
              t.v[5] += t.v[1] * x + t.v[3] * y;
              return t;
          })},
-        {"_CGRectContainsPoint", A([](R4 r, float x, float y) -> int { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; })},
-        {"_CGRectGetMinX", A([](R4 r) -> float { return r.x; })}, {"_CGRectInset", A([](R4 r, float x, float y) -> R4 {
+        {"_CGRectContainsPoint", A([](R4 r, CGFloat x, CGFloat y) -> int { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; })},
+        {"_CGRectGetMinX", A([](R4 r) -> CGFloat { return r.x; })}, {"_CGRectInset", A([](R4 r, CGFloat x, CGFloat y) -> R4 {
                                                                        return {r.x + x, r.y + y, r.w - 2 * x, r.h - 2 * y};
                                                                    })}});
     srand48(time(nullptr) ^ getpid());

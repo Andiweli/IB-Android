@@ -91,6 +91,7 @@ static void shOpen() {
         const char* s = (const char*)glGetString(q);
         if (s) mix(me, s, strlen(s));
     }
+    if (sizeof(void*) == 8) mix(me, "64", 2); // the driver has two halves too, one does not have to know the programs of the other
     shFile = open((g_docs + "/../shaders.bin").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
     if (shFile < 0) {
         shWhy = "no file";

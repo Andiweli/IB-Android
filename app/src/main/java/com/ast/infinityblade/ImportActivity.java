@@ -33,7 +33,7 @@ import java.util.Locale;
 
 /** First start: finds or asks for the IPA (iOS version 1.4.3) and lets the native importer store the game files. */
 public class ImportActivity extends Activity {
-    static native void nStart(int fd, String dir);
+    static native void nStart(int fd, String dir, boolean more);
     static native int nResult();
     static native int nPermille();
     private static final int RUNNING = 1;
@@ -44,6 +44,7 @@ public class ImportActivity extends Activity {
     private ProgressBar bar;
     private TextView status;
     private View first;
+    private boolean more; // an update: the data are there, only the program for this kind of process is missing
 
     private static final int FORMAT = 2; // the same number as in import.cpp
     private static final long NEED = 1130L << 20, SPARE = 400L << 20;
@@ -53,7 +54,7 @@ public class ImportActivity extends Activity {
         List<File> r = new ArrayList<File>();
         r.add(c.getExternalFilesDir(null));
         if (Build.VERSION.SDK_INT >= 19) { for (File f : c.getExternalFilesDirs(null)) if (f != null && !r.contains(f)) r.add(f); }
-        else for (String m : new String[] {"/mnt/usbdrive", "/mnt/usbdrive1", "/mnt/usbdrive2"}) if (new File(m).canWrite()) r.add(new File(m, "InfinityBlade"));
+        else for (String m : new String[] {"/mnt/usbdrive", "/mnt/usbdrive1", "/mnt/usbdrive2"}) if (new File(m).canWrite()) r.add(new File(m, c.getPackageName().endsWith("test") ? "InfinityBladeTest" : "InfinityBlade")); // a test app keeps to itself
         r.remove(null);
         return r;
     }
@@ -65,11 +66,19 @@ public class ImportActivity extends Activity {
             try { int n = in.read(b); return n > 0 && new String(b, 0, n, "US-ASCII").trim().endsWith(" " + FORMAT); } finally { in.close(); }
         } catch (java.io.IOException e) { return false; }
     }
-    /** Where the imported game is, null: nowhere yet. */
-    static File gameDir(Context c) {
+    /** Where complete game data are, null: nowhere yet. */
+    private static File dataDir(Context c) {
         // version 0.1 left the shader file out, without it the game does not start
         for (File f : places(c)) if (done(f) && new File(f, "SwordGame.app/CookedIPhone/GlobalShaderCache-PC-D3D-SM3.bin").exists()) return f;
         return null;
+    }
+    private static boolean wide() {
+        return Build.VERSION.SDK_INT >= 23 ? android.os.Process.is64Bit() : String.valueOf(System.getProperty("os.arch")).contains("64");
+    }
+    /** Where the imported game is, null: nowhere yet. The IPA holds a 32 bit and a 64 bit program, the import keeps only the one it needs. */
+    static File gameDir(Context c) {
+        File f = dataDir(c);
+        return f != null && new File(f, wide() ? "SwordGame.app/SwordGame64" : "SwordGame.app/SwordGame").exists() ? f : null;
     }
     private static long size(File f) {
         File[] l = f.listFiles();
@@ -95,7 +104,6 @@ public class ImportActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        System.loadLibrary("c++_shared");
         System.loadLibrary("ibl");
         MainActivity.nReserve(); // the game follows in the same process and needs its fixed addresses
         box = new LinearLayout(this);
@@ -183,9 +191,9 @@ public class ImportActivity extends Activity {
     }
     private void search(final int error) {
         box.removeAllViews();
-        text(getString(R.string.import_title), 26, Color.rgb(230, 190, 90));
         text(getString(R.string.import_searching), 18, Color.WHITE);
         new Thread() { @Override public void run() {
+            more = dataDir(ImportActivity.this) != null;
             final List<File> l = find();
             handler.post(new Runnable() { @Override public void run() { choose(l, error); } });
         } }.start();
@@ -193,11 +201,12 @@ public class ImportActivity extends Activity {
     private void choose(List<File> found, int error) {
         if (isFinishing()) return;
         box.removeAllViews();
-        text(getString(R.string.import_title), 26, Color.rgb(230, 190, 90));
+        text(getString(more ? R.string.import_title_more : R.string.import_title), 26, Color.rgb(230, 190, 90));
         if (error != 0) {
             int id = getResources().getIdentifier("import_error_" + error, "string", getPackageName());
             text(getString(id != 0 ? id : R.string.import_error_6), 18, Color.rgb(255, 140, 110));
         }
+        if (more) text(getString(R.string.import_more), 18, Color.WHITE);
         boolean picker = Build.VERSION.SDK_INT >= 19 && pickIntent().resolveActivity(getPackageManager()) != null;
         if (found.isEmpty()) text(getString(picker ? R.string.import_pick : R.string.import_copy), 18, Color.WHITE);
         else text(getString(R.string.import_found), 18, Color.WHITE);
@@ -231,20 +240,22 @@ public class ImportActivity extends Activity {
         started = true;
         final int fd = f.detachFd();
         box.removeAllViews();
-        text(getString(R.string.import_title), 26, Color.rgb(230, 190, 90));
-        text(getString(R.string.import_running), 18, Color.WHITE);
+        text(getString(more ? R.string.import_title_more : R.string.import_title), 26, Color.rgb(230, 190, 90));
+        text(getString(more ? R.string.import_running_more : R.string.import_running), 18, Color.WHITE);
         new Thread() { @Override public void run() {
-            nStart(fd, target(ImportActivity.this).getAbsolutePath());
+            File data = dataDir(ImportActivity.this);
+            nStart(fd, (data != null ? data : target(ImportActivity.this)).getAbsolutePath(), data != null);
             handler.post(new Runnable() { @Override public void run() { if (!isFinishing()) showProgress(); } });
         } }.start();
     }
     private void showProgress() {
         box.removeAllViews();
         first = null;
-        text(getString(R.string.import_title), 26, Color.rgb(230, 190, 90));
-        text(getString(R.string.import_running), 18, Color.WHITE);
+        text(getString(more ? R.string.import_title_more : R.string.import_title), 26, Color.rgb(230, 190, 90));
+        text(getString(more ? R.string.import_running_more : R.string.import_running), 18, Color.WHITE);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
+        bar.setIndeterminate(more); // only seconds
         box.addView(bar, new LinearLayout.LayoutParams(dp(460), dp(28)));
         status = text("", 20, Color.rgb(255, 208, 96));
         handler.post(tick);
@@ -253,7 +264,7 @@ public class ImportActivity extends Activity {
         int r = nResult();
         if (r == RUNNING) {
             bar.setProgress(nPermille());
-            status.setText(nPermille() / 10 + " %");
+            if (!more) status.setText(nPermille() / 10 + " %");
             handler.postDelayed(this, 400);
         } else if (isFinishing()) return;
         else if (r == 0 && gameDir(ImportActivity.this) != null) play();

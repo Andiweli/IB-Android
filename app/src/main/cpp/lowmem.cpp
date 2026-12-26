@@ -25,6 +25,7 @@ void lowInit() {
     static bool done;
     if (done) return;
     done = true;
+    if (sizeof(void*) == 8) return; // the 64 bit program computes with whole addresses
     void *t = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *h = malloc(40), *g = malloc(200000);
     on = (t != MAP_FAILED && (uptr)t >= LINE) || (uptr)h >= LINE || (uptr)g >= LINE;
     if (t != MAP_FAILED) munmap(t, 1 << 20);

@@ -3,6 +3,7 @@
 #include "hsa.h"
 #include <dlfcn.h>
 #include <errno.h>
+#include <cmath>
 #include <math.h>
 #include <pthread.h>
 #include <sched.h>
@@ -19,7 +20,10 @@
 #define V(...) variadic(F(+__VA_ARGS__))
 double nowSec();
 struct R4 {
-    float x, y, w, h;
+    CGFloat x, y, w, h;
+};
+struct T6 {
+    CGFloat v[6];
 };
 static long procKB(const char* file, const char* name) {
     FILE* f = fopen(file, "r");
@@ -36,7 +40,11 @@ static long procKB(const char* file, const char* name) {
     return v;
 }
 long freeMemKB() { return procKB("/proc/meminfo", "MemFree:") + procKB("/proc/meminfo", "Cached:"); }
+#ifdef __aarch64__
+static void* gmmap(void* a, size_t n, int prot, int fl, int fd, int64_t lo) {
+#else
 static void* gmmap(void* a, size_t n, int prot, int fl, int fd, uint32_t lo, uint32_t) {
+#endif
     int f = (fl & 1 ? MAP_SHARED : 0) | (fl & 2 ? MAP_PRIVATE : 0) | (fl & 0x10 ? MAP_FIXED : 0) | (fl & 0x1000 ? MAP_ANONYMOUS : 0);
     if (fl & 0x1000) fd = -1;
     if (lowOn() && !a && (fl & 0x1000) && prot == (PROT_READ | PROT_WRITE)) {
@@ -71,7 +79,7 @@ void setupSys2() {
         {"_setrlimit", F(hsa_ret0)}, {"_sysconf", A([](int n) -> long { return n == 29              ? 4096
                                                                                : n == 57 || n == 58 ? 2
                                                                                                     : -1; })},
-        {"_host_page_size", A([](uint32_t, uint32_t* s) -> int {
+        {"_host_page_size", A([](uint32_t, uptr* s) -> int {
              *s = 4096;
              return 0;
          })},
@@ -89,8 +97,8 @@ void setupSys2() {
                                                                 }
                                                                 return 0;
                                                             })},
-        {"_task_info", A([](uint32_t, int, uint32_t* o, uint32_t* n) -> int {
-             if (*n > 8) *n = 8;
+        {"_task_info", A([](uint32_t, int kind, uint32_t* o, uint32_t* n) -> int {
+             if (*n > (sizeof(void*) == 8 ? 12 : 8)) *n = sizeof(void*) == 8 ? 12 : 8;
              memset(o, 0, *n * 4);
              unsigned long v = 0, r = 0;
              FILE* f = fopen("/proc/self/statm", "r");
@@ -98,8 +106,14 @@ void setupSys2() {
                  if (fscanf(f, "%lu %lu", &v, &r) != 2) v = r = 0;
                  fclose(f);
              }
+#ifdef __aarch64__
+             uint64_t q[2] = {v * 4096, r * 4096};
+             memcpy(o + (kind == 20 ? 0 : 1), q, 16);
+#else
+             (void)kind;
              o[1] = v * 4096;
              o[2] = r * 4096;
+#endif
              return 0;
          })},
         {"_mmap", A(gmmap)}, {"_mach_wait_until", A([](uint64_t t) -> int {
@@ -141,7 +155,7 @@ void setupSys2() {
                                                         if (*(volatile long*)p == ~0l) return;
                                                         pthread_mutex_lock(&m);
                                                         if (*p != ~0l) {
-                                                            ((void (*)(id))((void**)b)[3])(b);
+                                                            ((void (*)(id))blockFn(b))(b);
                                                             __sync_synchronize();
                                                             *p = ~0l;
                                                         }
@@ -157,10 +171,10 @@ void setupSys2() {
         {"_CCHmacUpdate", F(hsa_ret0)}, {"_CCHmacFinal", A([](void*, uint8_t* o) { memset(o, 0, 20); })}});
     static void* vt[4];
     addSyms({{"__objc_empty_vtable", vt}});
-    // z_stream has the same layout in both systems for 32 bit
+    // z_stream has the same layout in both systems
     addSyms({Z(compress), Z(compressBound), Z(crc32), Z(deflate), Z(deflateEnd), Z(deflateInit2_), Z(get_crc_table), Z(inflate), Z(inflateEnd), Z(inflateInit2_),
         Z(uncompress)});
-    static float ident[6] = {1, 0, 0, 1, 0, 0};
+    static CGFloat ident[6] = {1, 0, 0, 1, 0, 0};
     static R4 zero, null = {INFINITY, INFINITY, 0, 0};
     static double nan = NAN;
     static void* nul[8];
@@ -171,7 +185,12 @@ void setupSys2() {
               })},
         {"_kCFNumberNaN", &nan}, {"_kCFTypeDictionaryKeyCallBacks", nul}, {"_kCFTypeDictionaryValueCallBacks", nul},
         {"_CFMakeCollectable", A([](id o) -> id { return o; })}, {"_CGAffineTransformIdentity", ident}, {"_CGRectZero", &zero},
-        {"_CGSizeZero", &zero}, {"_CGRectNull", &null}, {"_CGAffineTransformMakeScale", A([](float* o, float x, float y) {
+        {"_CGSizeZero", &zero}, {"_CGRectNull", &null},
+#ifdef __aarch64__
+        {"_CGAffineTransformMakeScale", A([](double x, double y) -> T6 { return {{x, 0, 0, y, 0, 0}}; })},
+        {"_CGAffineTransformMakeRotation", A([](double a) -> T6 { return {{cos(a), sin(a), -sin(a), cos(a), 0, 0}}; })},
+#else
+        {"_CGAffineTransformMakeScale", A([](float* o, float x, float y) {
                                                              o[0] = x;
                                                              o[1] = o[2] = 0;
                                                              o[3] = y;
@@ -183,14 +202,15 @@ void setupSys2() {
              o[2] = -o[1];
              o[4] = o[5] = 0;
          })},
-        {"_CGRectGetHeight", A([](R4 r) -> float { return r.h; })}, {"_CGRectGetWidth", A([](R4 r) -> float { return r.w; })},
-        {"_CGRectGetMaxX", A([](R4 r) -> float { return r.x + r.w; })}, {"_CGRectGetMidX", A([](R4 r) -> float { return r.x + r.w / 2; })},
-        {"_CGRectGetMidY", A([](R4 r) -> float { return r.y + r.h / 2; })}, {"_CGRectGetMinY", A([](R4 r) -> float { return r.y; })},
+#endif
+        {"_CGRectGetHeight", A([](R4 r) -> CGFloat { return r.h; })}, {"_CGRectGetWidth", A([](R4 r) -> CGFloat { return r.w; })},
+        {"_CGRectGetMaxX", A([](R4 r) -> CGFloat { return r.x + r.w; })}, {"_CGRectGetMidX", A([](R4 r) -> CGFloat { return r.x + r.w / 2; })},
+        {"_CGRectGetMidY", A([](R4 r) -> CGFloat { return r.y + r.h / 2; })}, {"_CGRectGetMinY", A([](R4 r) -> CGFloat { return r.y; })},
         {"_CGRectIntegral", A([](R4 r) -> R4 {
-             float x = floorf(r.x), y = floorf(r.y);
-             return {x, y, ceilf(r.x + r.w) - x, ceilf(r.y + r.h) - y};
+             CGFloat x = std::floor(r.x), y = std::floor(r.y);
+             return {x, y, std::ceil(r.x + r.w) - x, std::ceil(r.y + r.h) - y};
          })},
-        {"_CGRectOffset", A([](R4 r, float x, float y) -> R4 {
+        {"_CGRectOffset", A([](R4 r, CGFloat x, CGFloat y) -> R4 {
              r.x += x;
              r.y += y;
              return r;

@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <pthread.h>
-typedef float CG;
+typedef CGFloat CG;
 struct Pt {
     CG x, y;
 };
@@ -368,8 +368,8 @@ static Rect* fr(id v) {
     if (!h->p) h->p = new Rect{0, 0, g_w / SCALE, g_h / SCALE};
     return (Rect*)h->p;
 }
-float* uiRect(id v) { return (float*)fr(v); }
-float pointScale() { return scale(); }
+CGFloat* uiRect(id v) { return (CGFloat*)fr(v); }
+CGFloat pointScale() { return scale(); }
 static id rootVC, appDelegate;
 id glView;
 id theWindow;
@@ -510,6 +510,31 @@ static id prefs() {
     LOG("%d settings", (int)st(prefsObj)->kv.size());
     return prefsObj;
 }
+// A thread of its own writes the file, the game does not wait for the disk. Of several states in a row only the last one is written.
+static std::mutex wm;
+static std::condition_variable wc;
+static std::string wText;
+static bool wNew, wBusy;
+static void* prefsThread(void*) {
+    pthread_setname_np(pthread_self(), "Settings");
+    std::unique_lock<std::mutex> l(wm);
+    for (;;) {
+        while (!wNew) wc.wait(l);
+        std::string t;
+        t.swap(wText);
+        wNew = false, wBusy = true;
+        l.unlock();
+        writeFile(prefsFile(), t);
+        l.lock();
+        wBusy = false;
+        wc.notify_all();
+    }
+    return nullptr;
+}
+static void prefsWritten() { // waits until everything is in the file
+    std::unique_lock<std::mutex> l(wm);
+    while (wNew || wBusy) wc.wait(l);
+}
 static void prefsSave() {
     std::lock_guard<std::recursive_mutex> l(pm);
     if (!prefsDirty || !prefsObj) return;
@@ -519,7 +544,20 @@ static void prefsSave() {
         std::string n = cstr(k.first), v = enc(k.second);
         if (n != "AppleLanguages" && n != "LaunchOptions" && v.size()) t += hex(n) + "=" + v + "\n";
     }
-    writeFile(prefsFile(), t);
+    static bool on = [] {
+        pthread_t p;
+        if (pthread_create(&p, nullptr, prefsThread, nullptr)) return false;
+        pthread_detach(p);
+        return true;
+    }();
+    if (!on) {
+        writeFile(prefsFile(), t);
+        return;
+    }
+    std::lock_guard<std::mutex> w(wm);
+    wText.swap(t);
+    wNew = true;
+    wc.notify_all();
 }
 static void setupFoundation() {
     for (auto p : std::initializer_list<std::pair<const char*, const char*>>{{"NSMutableString", "NSString"}, {"NSMutableData", "NSData"},
@@ -1218,7 +1256,7 @@ static void setupUI() {
             id e = newObj("NSError");
             st(e)->s = "not available";
             st(e)->inum = 2;
-            ((void (*)(id, id, id))((void**)b)[3])(b, nullptr, e);
+            ((void (*)(id, id, id))blockFn(b))(b, nullptr, e);
         });
     });
     D("GKLocalPlayer", "alias", [](id, SEL) -> id { return astr("Player"); });
@@ -1311,6 +1349,7 @@ void appEvent(int e) {
             msg<void>(appDelegate, "applicationWillResignActive:", app);
             msg<void>(appDelegate, "applicationDidEnterBackground:", app);
             prefsSave();
+            prefsWritten();
         } else {
             msg<void>(appDelegate, "applicationWillEnterForeground:", app);
             postNotification("UIApplicationWillEnterForegroundNotification", app);
@@ -1345,7 +1384,8 @@ void setupApple() {
                                                                                         auto* h = st(n);
                                                                                         if (t == 13 || t == 6) *(double*)o = h->num;
                                                                                         else if (t == 12 || t == 5) *(float*)o = (float)h->num;
-                                                                                        else if (t == 4 || t == 11) *(int64_t*)o = h->inum;
+                                                                                        else if (sizeof(long) == 8 && t == 16) *(double*)o = h->num; // CGFloat
+                                                                                        else if (t == 4 || t == 11 || (sizeof(long) == 8 && (t == 10 || t == 14 || t == 15))) *(int64_t*)o = h->inum;
                                                                                         else *(int*)o = (int)h->inum;
                                                                                         return 1;
                                                                                     })},

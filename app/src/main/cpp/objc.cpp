@@ -80,7 +80,7 @@ void def(const char* cls, const char* s, void* fn, bool raw) {
     infos[c]->m[s] = raw ? fn : alignThunk(fn);
 }
 struct RO {
-    uint32_t flags, start, size;
+    uint32_t flags, start, size; // in 64 bit four unused bytes follow
     uptr ivl;
     const char* name;
     uptr methods, protos, ivars, wivl, props;
@@ -98,7 +98,8 @@ void registerGuestClasses(uptr list, size_t n) {
     GClass** cl = (GClass**)list;
     for (size_t i = 0; i < n; i++) {
         GClass *c = cl[i], *m = (GClass*)c->isa;
-        RO *r = (RO*)(c->data & ~(uptr)3), *rm = (RO*)(m->data & ~(uptr)3);
+        const uptr flags = sizeof(void*) - 1;
+        RO *r = (RO*)(c->data & ~flags), *rm = (RO*)(m->data & ~flags);
         auto a = new ClassInfo, b = new ClassInfo;
         a->name = b->name = r->name;
         a->guest = b->guest = true;
@@ -168,8 +169,17 @@ static IMP find(void* c, const char* s) {
 static void* badClass = (void*)-1;
 static IMP lookup(void* c, SEL s) {
     size_t h = (((uptr)c >> 4) * 31 + ((uptr)s >> 1) * 7 + ((uptr)s >> 9)) & 4095;
+#ifdef __aarch64__
+    // the entry may be replaced while it is read: only an unchanged function belongs to the class and the name
+    CacheE& e = cache[h];
+    IMP i = __atomic_load_n(&e.i, __ATOMIC_ACQUIRE);
+    bool same = __atomic_load_n(&e.c, __ATOMIC_RELAXED) == c && __atomic_load_n(&e.s, __ATOMIC_RELAXED) == s;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (same && i && __atomic_load_n(&e.i, __ATOMIC_RELAXED) == i) return i;
+#else
     CacheE e = cache[h];
     if (e.c == c && e.s == s && e.i) return e.i;
+#endif
     std::lock_guard<std::recursive_mutex> l(mx);
     IMP r = find(c, s);
     if (!r) {

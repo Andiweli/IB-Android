@@ -75,6 +75,19 @@ static void mapsLog(std::initializer_list<uptr> a) {
     }
     close(f);
 }
+#ifdef __aarch64__
+#define PC(m) ((uptr)(m).pc)
+#define LR(m) ((uptr)(m).regs[30])
+#define SP(m) ((uptr)(m).sp)
+#define FP(m) ((uptr)(m).regs[29])
+#define R(m, n) ((uptr)(m).regs[n])
+#else
+#define PC(m) ((uptr)(m).arm_pc)
+#define LR(m) ((uptr)(m).arm_lr)
+#define SP(m) ((uptr)(m).arm_sp)
+#define FP(m) ((uptr)(m).arm_r7)
+#define R(m, n) ((uptr)(&(m).arm_r0)[n])
+#endif
 static void onSig(int s, siginfo_t* i, void* c) {
     ucontext_t* u = (ucontext_t*)c;
     static volatile int busy;
@@ -89,24 +102,30 @@ static void onSig(int s, siginfo_t* i, void* c) {
         if (n > 0) nm[n - (nm[n - 1] == '\n')] = 0;
         close(f);
     }
-    SAY("SIGNAL %d addr %p thread %d %s pc %08lx lr %08lx", s, i->si_addr, gettid(), nm, m.arm_pc, m.arm_lr);
+    SAY("SIGNAL %d addr %p thread %d %s pc %08lx lr %08lx", s, i->si_addr, gettid(), nm, (unsigned long)PC(m), (unsigned long)LR(m));
+#ifdef __aarch64__
+    for (int k = 0; k < 30; k += 6)
+        SAY("x%d %lx %lx %lx %lx %lx %lx", k, (long)R(m, k), (long)R(m, k + 1), (long)R(m, k + 2), (long)R(m, k + 3), (long)R(m, k + 4), (long)R(m, k + 5));
+    SAY("sp %lx, code at %lx", (long)SP(m), (long)g_slide);
+#else
     SAY("r0 %08lx r1 %08lx r2 %08lx r3 %08lx r4 %08lx r5 %08lx r6 %08lx", m.arm_r0, m.arm_r1, m.arm_r2, m.arm_r3, m.arm_r4, m.arm_r5, m.arm_r6);
     SAY("r7 %08lx r8 %08lx r9 %08lx r10 %08lx r11 %08lx r12 %08lx sp %08lx", m.arm_r7, m.arm_r8, m.arm_r9, m.arm_r10, m.arm_fp, m.arm_ip, m.arm_sp);
+#endif
     {
-        uptr* w = (uptr*)(m.arm_sp & ~(uptr)3);
+        uptr* w = (uptr*)(SP(m) & ~(uptr)3);
         for (int k = 0; k < 96; k += 8)
             SAY("stack %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", (unsigned long)w[k], (unsigned long)w[k + 1], (unsigned long)w[k + 2],
                 (unsigned long)w[k + 3], (unsigned long)w[k + 4], (unsigned long)w[k + 5], (unsigned long)w[k + 6], (unsigned long)w[k + 7]);
         SAY("own code at %lx", (unsigned long)onSig);
     }
-    mapsLog({(uptr)i->si_addr, m.arm_pc, m.arm_lr, m.arm_r1, m.arm_r2});
-    SAY("r0 -> %s", memAt(m.arm_r0).c_str());
-    SAY("r4 -> %s", memAt(m.arm_r4).c_str());
-    backtraceLog(m.arm_pc, m.arm_lr, m.arm_sp);
+    mapsLog({(uptr)i->si_addr, PC(m), LR(m), R(m, 1), R(m, 2)});
+    SAY("r0 -> %s", memAt(R(m, 0)).c_str());
+    SAY("r%d -> %s", sizeof(void*) == 8 ? 19 : 4, memAt(R(m, sizeof(void*) == 8 ? 19 : 4)).c_str());
+    backtraceLog(PC(m), LR(m), SP(m));
     sigaction(s, &old[s], nullptr);
     busy = 0;
 }
-// console command #where: the calls the game thread is in. The game's functions keep (previous frame, return address) pairs at r7
+// console command #where: the calls the game thread is in. The game's functions keep (previous frame, return address) pairs at r7 or x29
 static void onWhere(int, siginfo_t*, void* c) {
     auto& m = ((ucontext_t*)c)->uc_mcontext;
     auto in = [](uptr a) { return a >= g_text0 && a < g_text1; };
@@ -116,18 +135,18 @@ static void onWhere(int, siginfo_t*, void* c) {
         snprintf(b, 24, " %lx", (unsigned long)(in(a) ? a - g_slide : a));
         s += b;
     };
-    add(m.arm_pc);
-    add(m.arm_lr);
-    uptr sp = m.arm_sp, f = m.arm_r7;
+    add(PC(m));
+    add(LR(m));
+    uptr sp = SP(m), f = FP(m);
     static int tube[2] = {-1, -1};
     if (tube[0] < 0) pipe(tube);
     auto there = [&](uptr a) { // is there memory? the search may go past the end of a stack
-        char c[8];
-        return write(tube[1], (void*)a, 8) == 8 && read(tube[0], c, 8) == 8;
+        char c[2 * sizeof(void*)];
+        return write(tube[1], (void*)a, sizeof c) == (ssize_t)sizeof c && read(tube[0], c, sizeof c) == (ssize_t)sizeof c;
     };
     auto pair = [&](uptr f) { return f >= sp && f < sp + 0x40000 && !(f & 3) && there(f) && in(((uptr*)f)[1] & ~(uptr)1) && *(uptr*)f > f; };
     if (!pair(f))
-        for (f = sp & ~(uptr)3; f < sp + 0x1000 && !(pair(f) && pair(*(uptr*)f)); f += 4) {}
+        for (f = sp & ~(sizeof f - 1); f < sp + 0x1000 && !(pair(f) && pair(*(uptr*)f)); f += sizeof f) {}
     s += " |";
     for (int i = 0; i < 40 && pair(f); i++) {
         add(((uptr*)f)[1]);
@@ -269,7 +288,7 @@ J(void, nInit)(JNIEnv* e, jclass, jstring dir, jstring lang, jstring country, jb
     std::string d = s(dir);
     g_bundle = d + "/SwordGame.app";
     g_docs = d + (test ? "/DocumentsTest" : "/Documents"); // tests get their own folder for saved games
-    g_binary = g_bundle + "/SwordGame";
+    g_binary = g_bundle + (sizeof(void*) == 8 ? "/SwordGame64" : "/SwordGame"); // see import.cpp
     readOptions(d + "/options.txt");
     mkdir(g_docs.c_str(), 0777);
     g_lang = s(lang);

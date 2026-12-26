@@ -94,7 +94,7 @@ static char* qRoom(uint32_t z) {
 template <class T> static void qPush(const T& f, const void* data = nullptr, uint32_t n = 0) {
     static_assert(std::is_trivially_copyable<T>::value, "");
     const uint32_t a = (sizeof(T) + 7) & ~7u;
-    uint32_t z = sizeof(QH) + a + ((n + 7) & ~7u);
+    uint32_t z = (sizeof(QH) + a + ((n + 7) & ~7u) + sizeof(QH) - 1) & ~(uint32_t)(sizeof(QH) - 1);
     char* p = qRoom(z);
     QH* h = (QH*)p;
     h->size = z;

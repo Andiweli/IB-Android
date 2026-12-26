@@ -14,18 +14,18 @@
 #define V(...) variadic(F(+__VA_ARGS__))
 #define NOP(c, s) def(c, s, F(hsa_ret0), true)
 struct R4 {
-    float x, y, w, h;
+    CGFloat x, y, w, h;
 };
 struct Sz {
-    float w, h;
+    CGFloat w, h;
 };
 struct P2 {
-    float x, y;
+    CGFloat x, y;
 };
 void later(double s, std::function<void()> f);
 double nowSec();
-float* uiRect(id v);
-float pointScale();
+CGFloat* uiRect(id v);
+CGFloat pointScale();
 extern bool g_tablet;
 extern id mainThread, glView;
 static JavaVM* vm;
@@ -152,7 +152,7 @@ static int uid(id v) {
             byId[n] = v;
             h->inum = n;
             cmd(MAKE, n, kind(v));
-            float* r = uiRect(v);
+            CGFloat* r = uiRect(v);
             cmd(FRAME, n, r[0], r[1], r[2], r[3]);
         }
     }
@@ -170,7 +170,7 @@ static id hit(id v, float x, float y) {
     if (h->isInt || h->num <= -0.99) return nullptr;
     auto t = h->prop.find("touch");
     if (t != h->prop.end() && t->second ? !st(t->second)->inum : kind(v) == 1 || kind(v) == 3) return nullptr;
-    float* r = uiRect(v);
+    CGFloat* r = uiRect(v);
     x -= r[0];
     y -= r[1];
     for (size_t i = h->arr.size(); i-- > 0;)
@@ -220,7 +220,7 @@ static int indexOf(id p, id v) {
     return -1;
 }
 static void setF(id v, R4 r) {
-    float* f = uiRect(v);
+    CGFloat* f = uiRect(v);
     f[0] = r.x;
     f[1] = r.y;
     f[2] = r.w;
@@ -295,7 +295,7 @@ static void setFont(id v, id f) {
     std::string s = st(f)->s;
     cmd(FONT, uid(v), (float)st(f)->num, 0, 0, 0, &s);
 }
-static id colour(float r, float g, float b, float a) {
+static id colour(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     id c = newObj("UIColor");
     st(c)->p = new R4{r, g, b, a};
     return autorelease(c);
@@ -449,7 +449,7 @@ static void timer(id t, double dt, id target, SEL s, bool rep) {
     });
 }
 static void runBlock(id b) {
-    if (b) ((void (*)(id))((void**)b)[3])(b);
+    if (b) ((void (*)(id))blockFn(b))(b);
 }
 // the older way to animate: everything between beginAnimations and commitAnimations, a method of the delegate is called at the end
 struct Anim {
@@ -485,7 +485,7 @@ static void animate(double dt, double delay, id b, id done) {
     animTime = animDelay = 0;
     if (done) {
         id c = blockCopy(done);
-        later(dt + delay, [c] { ((void (*)(id, int))((void**)c)[3])(c, 1); });
+        later(dt + delay, [c] { ((void (*)(id, int))blockFn(c))(c, 1); });
     }
 }
 void setupViews() {
@@ -508,24 +508,24 @@ void setupViews() {
     });
     D(U, "setFrame:", [](id o, SEL, R4 r) { setF(o, r); });
     D(U, "setBounds:", [](id o, SEL, R4 r) {
-        float* f = uiRect(o);
+        CGFloat* f = uiRect(o);
         setF(o, {f[0] + (f[2] - r.w) / 2, f[1] + (f[3] - r.h) / 2, r.w, r.h});
     });
     D(U, "bounds", [](id o, SEL) -> R4 {
-        float* f = uiRect(o);
+        CGFloat* f = uiRect(o);
         return {0, 0, f[2], f[3]};
     });
     D(U, "frame", [](id o, SEL) -> R4 { return *(R4*)uiRect(o); });
     D(U, "center", [](id o, SEL) -> P2 {
-        float* f = uiRect(o);
+        CGFloat* f = uiRect(o);
         return {f[0] + f[2] / 2, f[1] + f[3] / 2};
     });
     D(U, "setCenter:", [](id o, SEL, P2 c) {
-        float* f = uiRect(o);
+        CGFloat* f = uiRect(o);
         setF(o, {c.x - f[2] / 2, c.y - f[3] / 2, f[2], f[3]});
     });
     D(U, "addSubview:", [](id o, SEL, id v) { insert(o, v, -1); });
-    D(U, "insertSubview:atIndex:", [](id o, SEL, id v, int i) { insert(o, v, i); });
+    D(U, "insertSubview:atIndex:", [](id o, SEL, id v, long i) { insert(o, v, (int)i); });
     D(U, "insertSubview:belowSubview:", [](id o, SEL, id v, id b) { insert(o, v, indexOf(o, b)); });
     D(U, "insertSubview:aboveSubview:", [](id o, SEL, id v, id b) {
         int i = indexOf(o, b);
@@ -548,24 +548,24 @@ void setupViews() {
         cmd(HIDDEN, uid(o), h & 255);
     });
     D(U, "isHidden", [](id o, SEL) -> uptr { return st(o)->isInt; });
-    D(U, "setAlpha:", [](id o, SEL, float a) {
+    D(U, "setAlpha:", [](id o, SEL, CGFloat a) {
         st(o)->num = a - 1;
         cmd(ALPHA, uid(o), a, animTime, animDelay);
     });
-    D(U, "alpha", [](id o, SEL) -> float { return (float)st(o)->num + 1; });
+    D(U, "alpha", [](id o, SEL) -> CGFloat { return (CGFloat)st(o)->num + 1; });
     D(U, "setBackgroundColor:", [](id o, SEL, id c) {
         if (kind(o) != 2) col(BACK, o, c);
     });
     D(U, "setContentMode:", [](id o, SEL, int m) { cmd(MODE, uid(o), m); });
-    D(U, "setTag:", [](id o, SEL, int t) { st(o)->prop["tag"] = num(0, true, t); });
-    D(U, "tag", [](id o, SEL) -> int {
+    D(U, "setTag:", [](id o, SEL, long t) { st(o)->prop["tag"] = num(0, true, t); });
+    D(U, "tag", [](id o, SEL) -> long {
         id t = st(o)->prop["tag"];
-        return t ? (int)st(t)->inum : 0;
+        return t ? (long)st(t)->inum : 0;
     });
     D(U, "sizeThatFits:", [](id o, SEL, Sz s) -> Sz { return fits(o, s.w); });
     D(U, "sizeToFit", [](id o, SEL) {
         Sz s = fits(o, 0);
-        float* f = uiRect(o);
+        CGFloat* f = uiRect(o);
         setF(o, {f[0], f[1], s.w, s.h});
     });
     D(U, "dealloc", [](id o, SEL s) {
@@ -584,9 +584,9 @@ void setupViews() {
         ((void (*)(id, SEL))hsa_lookup_super(up, s))(o, s);
     });
     struct T6 {
-        float a, b, c, d, x, y;
+        CGFloat a, b, c, d, x, y;
     };
-    D(U, "setTransform:", [](id o, SEL, T6 t) { cmd(TURN, uid(o), atan2f(t.b, t.a) * 57.29578f, hypotf(t.a, t.b)); });
+    D(U, "setTransform:", [](id o, SEL, T6 t) { cmd(TURN, uid(o), atan2f((float)t.b, (float)t.a) * 57.29578f, hypotf((float)t.a, (float)t.b)); });
     for (auto s : {"setClipsToBounds:", "setNeedsLayout", "layoutSubviews",
              "endEditing:", "setClearsContextBeforeDrawing:", "setAccessibilityLabel:", "setExclusiveTouch:", "setTintColor:"})
         NOP(U, s);
@@ -702,7 +702,7 @@ void setupViews() {
                  "setShadowOffset:"})
             NOP(L, s);
     }
-    auto font = [](id, SEL, id n, float s) -> id {
+    auto font = [](id, SEL, id n, CGFloat s) -> id {
         id f = newObj("UIFont");
         st(f)->s = "";
         st(f)->num = s;
@@ -710,21 +710,21 @@ void setupViews() {
     };
     D("UIFont", "+fontWithName:size:", font);
     for (auto s : {"+systemFontOfSize:", "+boldSystemFontOfSize:"})
-        D("UIFont", s, [](id, SEL, float s) -> id {
+        D("UIFont", s, [](id, SEL, CGFloat s) -> id {
             id f = newObj("UIFont");
             st(f)->s = "";
             st(f)->num = s;
             return autorelease(f);
         });
-    D("UIFont", "pointSize", [](id o, SEL) -> float { return (float)st(o)->num; });
+    D("UIFont", "pointSize", [](id o, SEL) -> CGFloat { return (CGFloat)st(o)->num; });
     D("NSString", "sizeWithFont:constrainedToSize:lineBreakMode:", [](id o, SEL, id f, Sz s, int) -> Sz { return measure(cstr(o), f, s.w); });
     D("NSString", "sizeWithFont:", [](id o, SEL, id f) -> Sz { return measure(cstr(o), f, 0); });
-    D("UIColor", "+colorWithRed:green:blue:alpha:", [](id, SEL, float r, float g, float b, float a) -> id { return colour(r, g, b, a); });
-    D("UIColor", "initWithRed:green:blue:alpha:", [](id o, SEL, float r, float g, float b, float a) -> id {
+    D("UIColor", "+colorWithRed:green:blue:alpha:", [](id, SEL, CGFloat r, CGFloat g, CGFloat b, CGFloat a) -> id { return colour(r, g, b, a); });
+    D("UIColor", "initWithRed:green:blue:alpha:", [](id o, SEL, CGFloat r, CGFloat g, CGFloat b, CGFloat a) -> id {
         st(o)->p = new R4{r, g, b, a};
         return o;
     });
-    D("UIColor", "+colorWithWhite:alpha:", [](id, SEL, float w, float a) -> id { return colour(w, w, w, a); });
+    D("UIColor", "+colorWithWhite:alpha:", [](id, SEL, CGFloat w, CGFloat a) -> id { return colour(w, w, w, a); });
     D("UIColor", "+clearColor", [](id, SEL) -> id { return colour(0, 0, 0, 0); });
     D("UIColor", "+blackColor", [](id, SEL) -> id { return colour(0, 0, 0, 1); });
     D("UIColor", "+whiteColor", [](id, SEL) -> id { return colour(1, 1, 1, 1); });
@@ -762,8 +762,8 @@ void setupViews() {
         cmd(STOP, uid(st(o)->prop["view"]));
     });
     D(M, "setRepeatMode:", [](id o, SEL, int m) { cmd(LOOP, uid(st(o)->prop["view"]), m == 1); });
-    D(M, "loadState", [](id, SEL) -> int { return 3; });
-    D(M, "playbackState", [](id o, SEL) -> int { return st(o)->isInt ? 1 : 0; });
+    D(M, "loadState", [](id, SEL) -> long { return 3; });
+    D(M, "playbackState", [](id o, SEL) -> long { return st(o)->isInt ? 1 : 0; });
     D(M, "isPreparedToPlay", [](id, SEL) -> uptr { return 1; });
     for (auto s : {"prepareToPlay",
              "setMovieSourceType:", "setControlStyle:", "setFullscreen:", "setFullscreen:animated:", "setScalingMode:", "setShouldAutoplay:", "setUseApplicationAudioSession:", "setAllowsAirPlay:"})
@@ -834,7 +834,7 @@ void setupViews() {
     NOP("AVAudioSession", "setDelegate:");
     // the wheel that turns while something is loading
     D("UIActivityIndicatorView", "initWithActivityIndicatorStyle:", [](id o, SEL, int style) -> id {
-        float z = style == 0 ? 37 : 20;
+        CGFloat z = style == 0 ? 37 : 20;
         st(o)->p = new R4{0, 0, z, z};
         return o;
     });
@@ -848,10 +848,10 @@ void setupViews() {
         st(o)->prop["count"] = num(0, true, 1);
         return o;
     });
-    D(Q, "addButtonWithTitle:", [](id o, SEL, id t) -> int {
+    D(Q, "addButtonWithTitle:", [](id o, SEL, id t) -> long {
         id c = st(o)->prop["count"];
         st(o)->s += " [" + describe(t) + "]";
-        return (int)st(c)->inum++;
+        return (long)st(c)->inum++;
     });
     D(Q, "show", [](id o, SEL) {
         LOG("alert %s", st(o)->s.c_str());
@@ -859,7 +859,7 @@ void setupViews() {
         if (!d || !responds(classOf(d), "alertView:clickedButtonAtIndex:")) return;
         retain(o);
         later(0.1, [=] {
-            msg<void>(d, "alertView:clickedButtonAtIndex:", o, 0);
+            msg<void>(d, "alertView:clickedButtonAtIndex:", o, 0l);
             release(o);
         });
     });

@@ -5,6 +5,8 @@
 First public release of the unofficial Android launcher for the iOS version of Infinity Blade. It needs your own IPA file (iOS version 1.4.3), no game
 files are included.
 
+- 32-bit and 64-bit: on 64-bit devices the app runs the 64-bit program of the game, the device doesn't have to support 32-bit apps. Older devices like the
+  OUYA use the 32-bit program. A saved game works in both.
 - Even 30 frames per second: every picture stays on the display for the same time. The game itself allows up to 35, which a display with 60 Hz can't
   show evenly. The speed of the game is the same. `fps=35` in `options.txt` brings the original limit back.
 - The small button pictures only appear while the button does something at this very moment: fast forward only in films that can be skipped, shield,
@@ -14,6 +16,12 @@ files are included.
 - Fixed: A pressed right after a victory could open the page of an item. The ring now waits for the corner that turns the page.
 - Fixed: moving a stick or touching the screen while the next section was loading from a slow drive (OUYA with a USB drive) could make Android close
   the game, because the next song was opened on the thread that receives the input. Songs and films are now opened on a thread of their own.
+- Fixed: short pauses of about half a second between films, fights and sections, and now and then one of several seconds. The game stores its settings
+  many times in a row and waited for the disk every time. They are now stored beside the game.
+- Loading: the textures of the next section are read and unpacked beside the game as soon as it opens the files of that section. The picture still stops
+  for a moment there, but shorter than before.
+- Fixed: at the start the game could stand still for two seconds before the start screen came.
+- Built for devices with memory pages of 16 KB as well, not tried on one yet.
 - License: MIT.
 
 ## 0.2
