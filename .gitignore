@@ -1,0 +1,19 @@
+# Build
+.gradle/
+.idea/
+.cxx/
+build/
+*.iml
+local.properties
+*.log
+# Never in this repository: apps, keys and anything that belongs to the game
+*.apk
+*.aab
+*.jks
+*.keystore
+*.ipa
+*.xxx
+Payload/
+SwordGame.app/
+textures.bin
+textures.idx
