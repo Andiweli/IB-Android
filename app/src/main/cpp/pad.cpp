@@ -683,7 +683,7 @@ static void world() {
     float rx = g_pad.rx, ry = g_pad.ry;
     if (hypotf(rx, ry) > 0.15f) {
         if (char* p = at(input, "aTurn")) *(float*)p = rx;
-        if (char* p = at(input, "aLookUp")) *(float*)p = ry;
+        if (char* p = at(input, "aLookUp")) *(float*)p = -ry; // up looks up, like a swipe up
     }
     // first look, then drink
     if (down(X)) {
@@ -877,12 +877,21 @@ static void frame() {
     }
 }
 static void (*tickWas)(void*);
+// The option to invert the view turns both axes: SwordLookCamera.UpdateCamera multiplies SwordPC.SavedLook, from the finger or the stick, by -1. Left and
+// right stay as they are. No other script multiplies this vector by a number, so the other uses of this function are not touched.
+static void (*timesWas)(Obj, void*, void*); // UObject::execMultiplyEqual_Vector2DFloat
+static void times(Obj o, void* frame, void* result) {
+    float *look = (float*)at(get<Obj>(player(), "Actor"), "SavedLook"), x = look ? *look : 0;
+    timesWas(o, frame, result);
+    if (look) *look = x;
+}
 void padHooks() {
 #ifdef __aarch64__
-    std::initializer_list<Insn> code = {0x6dba23e9, 0xa90167fa, 0xa9025ff8, 0xa90357f6};
+    std::initializer_list<Insn> code = {0x6dba23e9, 0xa90167fa, 0xa9025ff8, 0xa90357f6}, timesCode = {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd};
 #else
-    std::initializer_list<Insn> code = {0xb5f0, 0xaf03, 0xe92d, 0x0d00};
+    std::initializer_list<Insn> code = {0xb5f0, 0xaf03, 0xe92d, 0x0d00}, timesCode = {0xb5f0, 0xaf03, 0xf84d, 0x8d04};
 #endif
+    timesWas = (void (*)(Obj, void*, void*))hook(ADDR(0x6cbd8, 0x100080d5c), timesCode, alignThunk(F(times)));
     tickWas = (void (*)(void*))hook(ADDR(0x77f350, 0x100920db4), code, alignThunk(F(+[](void* o) {
         frame();
         tickWas(o);

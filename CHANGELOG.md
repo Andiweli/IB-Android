@@ -21,7 +21,10 @@ files are included.
 - Loading: the textures of the next section are read and unpacked beside the game as soon as it opens the files of that section. The picture still stops
   for a moment there, but shorter than before.
 - Fixed: at the start the game could stand still for two seconds before the start screen came.
+- Fixed: the option to invert the view turned left and right as well. It now turns only up and down, with touch and with the controller.
+- Fixed: the right stick looked down when it was pushed up. It now looks up, like a swipe up, and the option to invert the view turns that around.
 - Built for devices with memory pages of 16 KB as well, not tried on one yet.
+- New app icon and a new picture for the OUYA menu.
 - License: MIT.
 
 ## 0.2

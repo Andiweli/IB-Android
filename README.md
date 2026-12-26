@@ -135,4 +135,4 @@ game and which devices this project is about.
 
 The project's own source code: [MIT](LICENSE).
 
-The license does not cover the game, its files, its trademarks or pictures that show Infinity Blade artwork, such as the screenshots.
+The license does not cover the game, its files, its trademarks or pictures that show Infinity Blade artwork, such as the app icons and the screenshots.
