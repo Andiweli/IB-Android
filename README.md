@@ -30,7 +30,7 @@ replaces the Apple system functions with Android ones. The game is not emulated 
 - Small pictures of the buttons, shown only while the button does something: O, U, Y, A on the OUYA, X, Y, A, B elsewhere
 - Even 30 frames per second, in step with the display. The original limit of 35 can be switched on
 - The game's own touch controls. You can switch between touch and controller at any time
-- If the device is short of space, the game files go to a USB drive
+- If the OUYA is short of space, the game files go to a USB drive
 - No internet connection: shop, leaderboards, achievements and statistics of the original are switched off, and so are the links to other products
 
 ## Where it stands
@@ -61,7 +61,7 @@ As of version 1.0:
 
 The original limits itself to 35 frames per second. A display with 60 Hz can't show that evenly, so the app uses 30. The game runs at the same
 speed either way. If you prefer the original limit, change `fps=30` to `fps=35` in the file `options.txt`, which the app writes into the folder with
-the game files (`Android/data/com.ast.infinityblade/files`, or `InfinityBlade` on the USB drive of the OUYA), and start the app again.
+the game files (`Android/data/com.ast.infinityblade/files`, see [First start](#first-start)), and start the app again.
 
 ## Requirements
 
@@ -79,6 +79,14 @@ An IPA that is encrypted by the App Store can't be used. The app checks the file
 3. **Wait for the import.** After that the game starts.
 
 The import happens only once. The IPA is not needed afterwards and can be removed from the device.
+
+The game files and your saved games are stored in `Android/data/com.ast.infinityblade/files` on the internal storage. If there is not enough room on
+the OUYA, they go to the same path on the USB drive. If both have game files, the game goes on with the newest saved game. Version 1.0 used the folder
+`InfinityBlade` on the USB drive. Newer versions move it to the new place at the first start, with your saved games.
+
+> [!WARNING]
+> The system deletes this folder when you uninstall the app or clear its data, on the USB drive of the OUYA too, with your saved games and an IPA that
+> lies in it. To keep your progress, copy the folder `Documents` and the file `settings.txt` somewhere else first.
 
 ## Controls
 

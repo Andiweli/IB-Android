@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1
+
+- OUYA: on a USB drive the game files now lie in `Android/data/com.ast.infinityblade/files`, the same path as on the internal storage.
+- OUYA: the folder `InfinityBlade` of version 1.0 is moved there at the first start, together with the saved games. No new import is needed. If it can't be
+  moved, the game goes on using it where it is. A folder without game files, for example with only the IPA in it, stays where it is.
+- OUYA: the game files are found on the internal storage and on the USB drive, no matter which of them the system gives to apps at the moment. If both
+  have game files, the game goes on with the newest saved game.
+- OUYA: the IPA is also found when it lies in the new folder on the USB drive.
+- Please note: the system deletes the new folder when the app is uninstalled or its data are cleared, with the saved games and an IPA that lies in it. The
+  old folder `InfinityBlade` stayed in that case. To keep your progress, copy the folder `Documents` and the file `settings.txt` somewhere else first.
+
 ## 1.0
 
 First public release of the unofficial Android launcher for the iOS version of Infinity Blade. It needs your own IPA file (iOS version 1.4.3), no game

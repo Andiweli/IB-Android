@@ -27,9 +27,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /** First start: finds or asks for the IPA (iOS version 1.4.3) and lets the native importer store the game files. */
 public class ImportActivity extends Activity {
@@ -49,14 +52,46 @@ public class ImportActivity extends Activity {
     private static final int FORMAT = 2; // the same number as in import.cpp
     private static final long NEED = 1130L << 20, SPARE = 400L << 20;
 
-    /** Places for the game data, the first one with enough room is used: the app's own folder, memory cards, on the OUYA the USB drive. */
-    private static List<File> places(Context c) {
+    /** Places for the game data, the first one with enough room is used: the app's own folder, memory cards, on the OUYA the internal storage and the USB drive. The path is the same everywhere: Android/data/<package>/files. */
+    private static synchronized List<File> places(Context c) {
         List<File> r = new ArrayList<File>();
-        r.add(c.getExternalFilesDir(null));
-        if (Build.VERSION.SDK_INT >= 19) { for (File f : c.getExternalFilesDirs(null)) if (f != null && !r.contains(f)) r.add(f); }
-        else for (String m : new String[] {"/mnt/usbdrive", "/mnt/usbdrive1", "/mnt/usbdrive2"}) if (new File(m).canWrite()) r.add(new File(m, c.getPackageName().endsWith("test") ? "InfinityBladeTest" : "InfinityBlade")); // a test app keeps to itself
-        r.remove(null);
+        File system = c.getExternalFilesDir(null);
+        if (Build.VERSION.SDK_INT >= 19) { add(r, system); for (File f : c.getExternalFilesDirs(null)) add(r, f); return r; }
+        // Before Android 4.4 the system names only one folder. On the OUYA that is the internal storage or the USB drive, and it can be another one at the next start: both are looked at, always in the same order.
+        String own = "Android/data/" + c.getPackageName() + "/files";
+        List<String> usb = Arrays.asList("/mnt/usbdrive", "/mnt/usbdrive1", "/mnt/usbdrive2"), all = new ArrayList<String>(Arrays.asList("/storage/sdcard0", "/mnt/sdcard"));
+        for (String v : new String[] {"EXTERNAL_STORAGE", "SECONDARY_STORAGE"}) if (System.getenv(v) != null) all.addAll(Arrays.asList(System.getenv(v).split(":")));
+        all.addAll(usb);
+        for (String m : all) if (m.length() > 0 && new File(m).canWrite()) add(r, new File(m, own));
+        add(r, system);
+        for (String m : usb) if (new File(m).canWrite()) {
+            File old = new File(m, c.getPackageName().endsWith("test") ? "InfinityBladeTest" : "InfinityBlade"); // a test app keeps to itself
+            if (hasGame(old) && !(tried.add(old) && move(old, new File(m, own)))) add(r, old);
+        }
         return r;
+    }
+    /** No place twice, also not by way of a link like /sdcard. */
+    private static void add(List<File> r, File f) {
+        if (f == null) return;
+        for (File x : r) if (real(x).equals(real(f))) return;
+        r.add(f);
+    }
+    private static String real(File f) {
+        try { return f.getCanonicalPath().replace("/mnt/shell/emulated/", "/storage/emulated/"); } // Android 4.2 and 4.3 show the internal storage under both names
+        catch (java.io.IOException e) { return f.getAbsolutePath(); }
+    }
+    private static final Set<File> tried = new HashSet<File>(); // only one try for each start of the app: later the game or an import may be using the folder
+    private static boolean hasGame(File dir) { return new File(dir, "SwordGame.app").isDirectory() || new File(dir, "import.ok").exists(); }
+    /** Version 1.0 kept the game data in a folder of its own on the USB drive. The whole folder moves, with the saved games; nothing is copied or deleted. If that fails, it is used where it is. */
+    private static boolean move(File old, File to) {
+        String[] l = to.list();
+        if (l != null && l.length > 0) { Log.i("IBL", old + " stays, " + to + " is in use"); return false; }
+        to.delete(); // only an empty folder, the system makes it when the app asks for its place, and it would be in the way
+        to.getParentFile().mkdirs();
+        boolean ok = old.renameTo(to);
+        if (!ok) to.mkdirs();
+        Log.i("IBL", old + (ok ? " moved to " : " could not be moved to ") + to);
+        return ok;
     }
     /** The file is written last. Its number is the storage format: raised when the importer changes, then the game files are read in again. */
     private static boolean done(File dir) {
@@ -66,11 +101,19 @@ public class ImportActivity extends Activity {
             try { int n = in.read(b); return n > 0 && new String(b, 0, n, "US-ASCII").trim().endsWith(" " + FORMAT); } finally { in.close(); }
         } catch (java.io.IOException e) { return false; }
     }
-    /** Where complete game data are, null: nowhere yet. */
-    private static File dataDir(Context c) {
+    private static File data; // found once, it stays the same until the app is started again
+    /** Where complete game data are, null: nowhere yet. If they are in several places, the one with the newest saved game counts, without a saved game the first one. */
+    private static synchronized File dataDir(Context c) {
+        if (data != null && done(data)) return data;
+        data = null;
+        long newest = -1;
         // version 0.1 left the shader file out, without it the game does not start
-        for (File f : places(c)) if (done(f) && new File(f, "SwordGame.app/CookedIPhone/GlobalShaderCache-PC-D3D-SM3.bin").exists()) return f;
-        return null;
+        for (File f : places(c)) if (done(f) && new File(f, "SwordGame.app/CookedIPhone/GlobalShaderCache-PC-D3D-SM3.bin").exists()) {
+            long t = new File(f, "Documents/SwordSave.bin").lastModified(); // 0: there is none
+            Log.i("IBL", "game data in " + f + ", saved game " + t);
+            if (t > newest) { newest = t; data = f; }
+        }
+        return data;
     }
     private static boolean wide() {
         return Build.VERSION.SDK_INT >= 23 ? android.os.Process.is64Bit() : String.valueOf(System.getProperty("os.arch")).contains("64");
@@ -157,10 +200,10 @@ public class ImportActivity extends Activity {
         return v;
     }
 
-    /** Folders an IPA is usually put in, without asking for a permission: own folder, shared storage and USB drives where they are readable. */
+    /** Folders an IPA is usually put in, without asking for a permission: the places for the game data, shared storage and USB drives where they are readable. */
     private static List<File> find(Context c, String name) {
         LinkedHashSet<File> roots = new LinkedHashSet<File>();
-        roots.add(c.getExternalFilesDir(null));
+        roots.addAll(places(c));
         roots.add(Environment.getExternalStorageDirectory());
         roots.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
         for (String m : new String[] {"/mnt/usbdrive", "/mnt/usb_storage", "/storage"}) {
